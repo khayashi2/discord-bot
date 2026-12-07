@@ -596,27 +596,6 @@ function renderCatchphraseLifespans(containerId, data) {
     return null;
 }
 
-/* ─── Conversation flow view toggle ─── */
-function toggleConvView(view) {
-    const networkEl = document.getElementById("networkGrid");
-    const tableEl = document.getElementById("convFlowTable");
-    const networkBtn = document.getElementById("network-btn");
-    const tableBtn = document.getElementById("table-btn");
-    if (!networkEl || !tableEl) return;
-
-    if (view === "network") {
-        networkEl.style.display = "";
-        tableEl.style.display = "none";
-        networkBtn.classList.add("active");
-        tableBtn.classList.remove("active");
-    } else {
-        networkEl.style.display = "none";
-        tableEl.style.display = "";
-        networkBtn.classList.remove("active");
-        tableBtn.classList.add("active");
-    }
-}
-
 /**
  * Render a stacked horizontal bar chart for brainrot leaderboard.
  */

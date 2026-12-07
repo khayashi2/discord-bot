@@ -11,6 +11,20 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 
+def _load_word_list(path: Path, label: str) -> frozenset[str]:
+    """Read a one-entry-per-line word list, skipping blanks and ``#`` comments."""
+    if not path.exists():
+        logger.warning("%s file not found: %s", label, path)
+        return frozenset()
+
+    words: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            words.add(line.lower())
+    return frozenset(words)
+
+
 class Settings:
     """Application settings sourced from .env file."""
 
@@ -49,7 +63,6 @@ class Settings:
 
     # Bot health check server (needed by platforms that probe an HTTP port)
     HEALTH_PORT: int = int(os.getenv("PORT") or os.getenv("HEALTH_PORT", "8080"))
-    DASHBOARD_SECRET_KEY: str = os.getenv("DASHBOARD_SECRET_KEY", "dev-secret-key")
 
     # Profanity
     _profanity_words: frozenset[str] | None = None
@@ -67,22 +80,8 @@ class Settings:
 
         Results are cached after the first call.
         """
-        if self._profanity_words is not None:
-            return self._profanity_words
-
-        path = self.profanity_file
-        if not path.exists():
-            logger.warning("Profanity file not found: %s", path)
-            self._profanity_words = frozenset()
-            return self._profanity_words
-
-        words: set[str] = set()
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#"):
-                words.add(line.lower())
-
-        self._profanity_words = frozenset(words)
+        if self._profanity_words is None:
+            self._profanity_words = _load_word_list(self.profanity_file, "Profanity")
         return self._profanity_words
 
     @property
@@ -95,22 +94,8 @@ class Settings:
 
         Results are cached after the first call.
         """
-        if self._brainrot_words is not None:
-            return self._brainrot_words
-
-        path = self.brainrot_file
-        if not path.exists():
-            logger.warning("Brainrot file not found: %s", path)
-            self._brainrot_words = frozenset()
-            return self._brainrot_words
-
-        words: set[str] = set()
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#"):
-                words.add(line.lower())
-
-        self._brainrot_words = frozenset(words)
+        if self._brainrot_words is None:
+            self._brainrot_words = _load_word_list(self.brainrot_file, "Brainrot")
         return self._brainrot_words
 
 
