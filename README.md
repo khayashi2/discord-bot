@@ -60,7 +60,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
    docker compose up -d bot dashboard
    ```
 
-4. Open the dashboard at [http://localhost:8000](http://localhost:8000).
+4. Open the dashboard at [http://localhost:8080](http://localhost:8080).
 
 ### Running the Historical Backfill
 

@@ -1,0 +1,29 @@
+# Secrets — pass at runtime via env_file / platform env vars, never bake into the image
+.env
+.env.*
+!.env.example
+
+# VCS & tooling
+.git
+.github
+.claude
+.vscode
+.idea
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Tests and docs aren't needed at runtime
+tests/
+*.md
+!README.md
+
+# OS
+.DS_Store

@@ -44,7 +44,11 @@ class Settings:
 
     # Dashboard
     DASHBOARD_HOST: str = os.getenv("DASHBOARD_HOST", "0.0.0.0")
-    DASHBOARD_PORT: int = int(os.getenv("DASHBOARD_PORT", "8000"))
+    # Hosting platforms (Cloud Run, Railway) inject PORT; it takes precedence.
+    DASHBOARD_PORT: int = int(os.getenv("PORT") or os.getenv("DASHBOARD_PORT", "8080"))
+
+    # Bot health check server (needed by platforms that probe an HTTP port)
+    HEALTH_PORT: int = int(os.getenv("PORT") or os.getenv("HEALTH_PORT", "8080"))
     DASHBOARD_SECRET_KEY: str = os.getenv("DASHBOARD_SECRET_KEY", "dev-secret-key")
 
     # Profanity
