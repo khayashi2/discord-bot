@@ -23,7 +23,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 - **Activity Heatmap** — a day-of-week × hour-of-day grid showing when the server is most active, with color intensity based on message volume (hours in Pacific Time, auto-adjusts for PST/PDT)
 - **Awards & Superlatives** — fun badges highlighting server members: Night Owl, Early Bird, Emoji Monarch, Novelist, Chatterbox, Editor, and Attachment Pro
 - **Vocabulary Diversity** — ranks users by type-token ratio (unique words / total words), showing who has the most diverse vocabulary
-- **Conversation Flow** — analyzes consecutive messages to show who replies to whom most often, with a toggle between a visual adjacency heatmap and a text table
+- **Conversation Flow** — analyzes consecutive messages to show who replies to whom most often, rendered as a "Who Talks to Whom" adjacency heatmap in the Custom View
 - **Peak Hours** — a bar chart showing message volume by hour of day (0–23 Pacific Time), revealing when the server is most active throughout the day
 - **Reaction Time Kings** — ranks the fastest responders by average reply time, using the same consecutive-message pairing logic as conversation flow (minimum 3 responses to qualify)
 - **Channel Activity List** — a server-rendered table showing all indexed channels with message count and last active date
@@ -38,45 +38,125 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 
 ### Prerequisites
 
-- Docker & Docker Compose
-- Python 3.12+ (for local development)
-- A Discord bot token ([create one here](https://discord.com/developers/applications))
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose v2
+- Python 3.12 (only needed to run the code outside Docker or to run the tests; matches the Docker image and CI)
+- A Discord account with permission to add bots to your server
 
-### Setup
+### 1. Create the Discord bot
 
-1. Clone the repo and copy the environment file:
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), click **New Application**, then open the **Bot** tab.
+2. Click **Reset Token** and copy the token. You'll paste it into `.env` as `DISCORD_TOKEN`. Treat it like a password.
+3. On the same **Bot** tab, under **Privileged Gateway Intents**, turn on:
+   - **Message Content Intent**: without it, Discord sends messages with empty content
+   - **Server Members Intent**: used to keep member display names up to date
 
-   ```bash
-   cp .env.example .env
-   ```
+   The bot requests both intents. If they're not enabled in the portal, it exits on startup with `PrivilegedIntentsRequired`.
+4. Open **OAuth2 → URL Generator**, tick the `bot` scope, then the **View Channels** and **Read Message History** permissions. Open the generated URL and add the bot to your server.
+5. Copy your server ID: in Discord, go to **User Settings → Advanced** and enable **Developer Mode**, then right-click the server icon and choose **Copy Server ID**. This goes into `.env` as `DISCORD_GUILD_ID`.
 
-2. Fill in your `.env` with your Discord bot token.
+### 2. Configure the environment
 
-3. Start all services:
+```bash
+cp .env.example .env
+```
 
-   ```bash
-   docker compose up -d db
-   docker compose --profile migration run --rm migrate
-   docker compose up -d bot dashboard
-   ```
+Then edit `.env`:
 
-4. Open the dashboard at [http://localhost:8080](http://localhost:8080).
+| Variable | What to set |
+| --- | --- |
+| `DISCORD_TOKEN` | Bot token from step 1 (required) |
+| `DISCORD_GUILD_ID` | Server ID from step 1 (required for the backfill) |
+| `POSTGRES_PASSWORD` | Any strong password. Postgres is initialized with it on first start |
+| `POSTGRES_HOST` | `db` when running everything in Docker (the default). `localhost` when running Python directly on your machine (see [Running without Docker](#running-without-docker)) |
+| `DASHBOARD_PORT` / `HEALTH_PORT` | Leave at `8080`. If the host injects a `PORT` variable (Cloud Run, Railway), it overrides both |
 
-### Running the Historical Backfill
+`DATABASE_URL` is assembled from the `POSTGRES_*` values, so you don't need to edit it.
+
+### 3. Start the services
+
+```bash
+docker compose up -d db                                   # start PostgreSQL
+docker compose --profile migration run --rm migrate       # create/upgrade tables
+docker compose up -d --build bot dashboard                # start the bot and dashboard
+```
+
+Check that everything is running:
+
+```bash
+docker compose ps                    # db, bot and dashboard should be "running"
+docker compose logs -f bot           # look for "Bot is online as <name>"
+curl http://localhost:8080/health    # {"status":"ok"}
+```
+
+Then open the dashboard at [http://localhost:8080](http://localhost:8080). From now on the bot records every new message in your server. To import older messages, run the backfill.
+
+### 4. Import message history (optional)
 
 ```bash
 docker compose --profile backfill run --rm backfill
 ```
 
-### Local Development
+This reads every text channel the bot can see, from oldest to newest, and exits when done. It needs `DISCORD_GUILD_ID`. Re-running it is safe because messages that are already stored are skipped. Large servers can take a while because Discord rate-limits history requests.
+
+### Updating, stopping and resetting
 
 ```bash
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-pytest tests/ -v
-ruff check .
+# After pulling new code: rebuild images, apply migrations, restart
+git pull
+docker compose --profile migration --profile backfill build
+docker compose --profile migration run --rm migrate
+docker compose up -d bot dashboard
+
+docker compose down       # stop everything (data is kept in the postgres_data volume)
+docker compose down -v    # stop and DELETE all stored data
 ```
+
+### Running without Docker
+
+Useful for development: run the Python processes on your machine and keep only PostgreSQL in Docker.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+docker compose up -d db
+```
+
+Set `POSTGRES_HOST=localhost` in `.env` (the `db` hostname only resolves inside Docker), then run each process in its own terminal:
+
+```bash
+alembic upgrade head          # migrations
+python -m bot.main            # bot (health check on :8080)
+python -m dashboard.app       # dashboard on :8080
+python -m scripts.backfill    # optional history import
+```
+
+The bot's health check server and the dashboard both default to port 8080. To run them together on one machine, give one a different port, e.g. `HEALTH_PORT=8081 python -m bot.main`.
+
+### Tests and linting
+
+```bash
+pytest tests/ -v          # database calls are mocked, so no Postgres needed
+ruff check .
+ruff format --check .
+```
+
+### Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Bot exits with `PrivilegedIntentsRequired` | Enable **Message Content** and **Server Members** intents in the Developer Portal (step 1.3) |
+| Bot is online but nothing shows up on the dashboard | Make sure the bot can view the channels. DMs and messages from bots are ignored by design |
+| Dashboard not reachable on `localhost:8080` | An older `.env` may still have `DASHBOARD_PORT=8000`. Set it to `8080` and run `docker compose up -d dashboard` |
+| `could not translate host name "db"` | You're running Python outside Docker. Set `POSTGRES_HOST=localhost` |
+| `port is already allocated` for 5432 | A local PostgreSQL is already using the port. Stop it, or change the `db` port mapping in `docker-compose.yml` |
+| `password authentication failed` after changing `POSTGRES_PASSWORD` | Postgres keeps the password from its first start. Either change it back or reset with `docker compose down -v` (deletes data) |
+| Backfill logs `Guild ... not found` | Check `DISCORD_GUILD_ID` and that the bot has been added to that server |
+
+### Deployment
+
+The Docker image runs the dashboard by default and listens on the platform's `PORT`, so it works as-is on single-service hosts such as Cloud Run or Railway. To deploy the bot, use the same image with the command `python -m bot.main`. It serves a plain `OK` health check on the same port.
 
 ## Project Structure
 
