@@ -26,3 +26,18 @@ def test_year_status_table_and_primary_key():
     check_names = {c.name for c in table.constraints if c.name}
     assert "ck_year_statuses_status" in check_names
     assert YEAR_STATUSES == ("active", "inactive", "not_relevant")
+
+
+def test_year_status_constraint_built_from_year_statuses():
+    """The check constraint lists exactly YEAR_STATUSES, matching migration 003."""
+    (check,) = [
+        c
+        for c in YearStatus.__table__.constraints
+        if c.name == "ck_year_statuses_status"
+    ]
+    assert str(check.sqltext) == "status IN ('active','inactive','not_relevant')"
+
+
+def test_year_status_updated_at_is_required():
+    """updated_at is NOT NULL, as in migration 003."""
+    assert YearStatus.__table__.c.updated_at.nullable is False
