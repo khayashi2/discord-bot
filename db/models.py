@@ -1,6 +1,7 @@
 """SQLAlchemy ORM models for Discord analytics data."""
 
 from datetime import datetime
+from typing import Literal, get_args
 
 from sqlalchemy import (
     BigInteger,
@@ -15,9 +16,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-# Allowed Year Status values; the single source for the DB check constraint,
-# API validation and tests.
-YEAR_STATUSES = ("active", "inactive", "not_relevant")
+# Allowed Year Status values: the single source for the model's check
+# constraint, API validation and tests. Migration 003 keeps its own copy, since
+# a migration must not change when the model does.
+YearStatusValue = Literal["active", "inactive", "not_relevant"]
+YEAR_STATUSES: tuple[str, ...] = get_args(YearStatusValue)
 
 
 class Base(DeclarativeBase):
@@ -103,7 +106,7 @@ class YearStatus(Base):
     __tablename__ = "year_statuses"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('active','inactive','not_relevant')",
+            "status IN (" + ",".join(f"'{s}'" for s in YEAR_STATUSES) + ")",
             name="ck_year_statuses_status",
         ),
     )
@@ -115,5 +118,8 @@ class YearStatus(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     note: Mapped[str | None] = mapped_column(String(200))
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )

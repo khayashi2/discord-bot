@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ from dashboard.queries import (
     _count_brainrot_in_message,
     _extract_ngrams,
     _is_filtered_word,
+    build_timeline_members,
     server_start_year,
 )
 from db.models import YEAR_STATUSES
@@ -901,6 +903,61 @@ async def test_members_page_renders_when_query_fails():
             response = await client.get("/members")
     assert response.status_code == 200
     assert "Member Timeline" in response.text
+    assert "Couldn’t load Member Timeline data" in response.text
+
+
+@pytest.mark.asyncio
+async def test_members_page_has_no_error_banner_on_success():
+    """The load-error banner only appears when the query fails."""
+    timeline = {"years": [2024], "members": [], "statuses": [], "message_counts": {}}
+    with ExitStack() as stack:
+        _session_patch(stack)
+        stack.enter_context(
+            patch("dashboard.app.get_member_timeline", AsyncMock(return_value=timeline))
+        )
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/members")
+    assert "Couldn’t load Member Timeline data" not in response.text
+
+
+def _member_row(member_id, name, joined=None, departed=None):
+    """A stand-in for a Member row from get_member_timeline's select."""
+    return SimpleNamespace(
+        id=member_id,
+        username=name,
+        display_name=None,
+        avatar_url=None,
+        joined_at=joined,
+        departed_at=departed,
+    )
+
+
+def test_build_timeline_members_groups_and_sorts():
+    """Members group by Join Date year, else first-seen year, else Unknown."""
+    rows = [
+        _member_row(1, "zed", joined=datetime(2022, 5, 1, tzinfo=UTC)),
+        _member_row(2, "amy"),  # posted but no Join Date
+        _member_row(3, "bob"),  # never posted, no Join Date
+        _member_row(
+            4,
+            "cal",
+            joined=datetime(2021, 1, 1, tzinfo=UTC),
+            departed=datetime(2023, 1, 1, tzinfo=UTC),
+        ),
+    ]
+    first_seen = {2: datetime(2022, 1, 1, tzinfo=UTC)}
+    members = build_timeline_members(rows, first_seen)
+
+    assert [m["id"] for m in members] == ["4", "2", "1", "3"]
+    by_id = {m["id"]: m for m in members}
+    assert by_id["2"]["group_year"] == 2022
+    assert by_id["2"]["first_seen"] == "2022-01-01T00:00:00+00:00"
+    assert by_id["3"]["group_year"] is None
+    assert by_id["3"]["lurker"] is True
+    assert by_id["4"]["departed"] is True
+    assert by_id["4"]["lurker"] is False
+    assert by_id["1"]["display_name"] == "zed"
 
 
 async def _put(path, json, scalar_value=1):
@@ -1001,6 +1058,33 @@ async def test_delete_year_status_returns_204():
             response = await client.delete("/api/members/5/years/2024")
     assert response.status_code == 204
     mock_clear.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_member_id_out_of_bigint_range():
+    """A member ID past the BIGINT limit is a 422, not a database error."""
+    response, mock_set = await _put(
+        f"/api/members/{2**63}/years/2024", {"status": "active"}
+    )
+    assert response.status_code == 422
+    mock_set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_year_status_rejects_out_of_range_values():
+    """DELETE bounds the member ID and year before touching the database."""
+    with ExitStack() as stack:
+        _session_patch(stack)
+        mock_clear = stack.enter_context(
+            patch("dashboard.app.clear_year_status", AsyncMock())
+        )
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            huge_year = await client.delete("/api/members/5/years/99999999999")
+            huge_id = await client.delete(f"/api/members/{2**63}/years/2024")
+    assert huge_year.status_code == 422
+    assert huge_id.status_code == 422
+    mock_clear.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,14 @@
         min-height: 1.2em;
     }
     #save-status.error { color: var(--accent); font-weight: 600; }
+    .tl-error {
+        background: rgba(233, 69, 96, 0.15);
+        border: 1px solid var(--accent);
+        border-radius: 8px;
+        padding: 0.75rem 1rem;
+        margin-bottom: 1rem;
+        font-size: 0.9rem;
+    }
     .tl-layout {
         display: grid;
         grid-template-columns: 300px minmax(0, 1fr);
@@ -201,6 +209,9 @@
     </div>
     <div id="save-status" role="status" aria-live="polite"></div>
 </div>
+{% if timeline.error %}
+<div class="tl-error" role="alert">Couldn’t load Member Timeline data. Check the dashboard logs, then reload the page.</div>
+{% endif %}
 <div class="tl-layout">
     <aside class="tl-sidebar">
         <div class="tl-controls">
@@ -220,6 +231,8 @@
 
 {% block scripts %}
 <div id="timeline-data" data-timeline='{{ timeline | tojson }}' hidden></div>
-<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"
+        integrity="sha384-HZZ/fukV+9G8gwTNjN7zQDG0Sp7MsZy5DDN6VfY3Be7V9dvQpEpR2jF2HlyFUUjU"
+        crossorigin="anonymous"></script>
 <script src="/static/members.js"></script>
 {% endblock %}
