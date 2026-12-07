@@ -58,6 +58,8 @@ async def backfill_channel(
 async def main() -> None:
     """Run the historical backfill."""
     intents = discord.Intents.default()
+    # Privileged intent: without it, Discord returns history with empty content
+    intents.message_content = True
     client = discord.Client(intents=intents)
 
     backfill_done = False

@@ -112,3 +112,16 @@ class TestBackfillChannel:
         count = await backfill_channel(session_factory, channel)
         assert count == 2
         assert mock_insert_msg.call_count == 2
+
+
+async def test_main_requests_message_content_intent():
+    """Without the message_content intent Discord returns history with empty
+    content, so the backfill must request it explicitly."""
+    from scripts import backfill
+
+    with patch.object(backfill.discord, "Client") as client_cls:
+        client_cls.return_value.start = AsyncMock()
+        await backfill.main()
+
+    intents = client_cls.call_args.kwargs["intents"]
+    assert intents.message_content is True
