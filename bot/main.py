@@ -45,6 +45,7 @@ def start_health_server() -> None:
 
 EXTENSIONS = [
     "bot.cogs.listener",
+    "bot.cogs.roster",
 ]
 
 

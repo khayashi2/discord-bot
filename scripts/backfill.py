@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from config import settings
 from db.database import async_session
-from db.operations import insert_message, upsert_channel, upsert_member
+from db.operations import insert_message, sync_roster, upsert_channel, upsert_member
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,6 +60,8 @@ async def main() -> None:
     intents = discord.Intents.default()
     # Privileged intent: without it, Discord returns history with empty content
     intents.message_content = True
+    # Privileged intent: populates guild.members for the roster sync
+    intents.members = True
     client = discord.Client(intents=intents)
 
     backfill_done = False
@@ -102,6 +104,15 @@ async def main() -> None:
                     logger.warning("Skipping #%s: HTTP error: %s", channel.name, exc)
                 except Exception:
                     logger.exception("Unexpected error in #%s, skipping", channel.name)
+
+            # Authors inserted above came from discord.User objects, so anyone
+            # who has left is still marked as current until the roster sync.
+            async with async_session() as session:
+                synced, departed = await sync_roster(session, guild.members)
+                await session.commit()
+            logger.info(
+                "Roster sync: %d members synced, %d marked departed", synced, departed
+            )
 
             logger.info("Backfill complete. Total messages ingested: %d", total)
         finally:

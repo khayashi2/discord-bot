@@ -6,8 +6,11 @@ to ensure identical upsert/insert logic.
 
 import logging
 import re
+from collections.abc import Iterable
 
 import discord
+from sqlalchemy import BigInteger, all_, bindparam, func, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,28 +56,112 @@ async def upsert_channel(
 async def upsert_member(
     session: AsyncSession, author: discord.Member | discord.User
 ) -> None:
-    """Insert or update a member record."""
+    """Insert or update a member record.
+
+    A ``discord.Member`` author is currently in the server, so ``departed_at``
+    is cleared (covers rejoins). A ``discord.User`` carries no server
+    membership info, so ``departed_at`` and an existing ``joined_at`` are left
+    untouched.
+    """
     member = author if isinstance(author, discord.Member) else None
+    avatar_url = str(author.avatar.url) if author.avatar else None
+    stmt = pg_insert(Member).values(
+        id=author.id,
+        username=author.name,
+        display_name=author.display_name,
+        avatar_url=avatar_url,
+        is_bot=author.bot,
+        joined_at=member.joined_at if member else None,
+    )
+    update_set = dict(
+        username=author.name,
+        display_name=author.display_name,
+        avatar_url=avatar_url,
+        joined_at=func.coalesce(stmt.excluded.joined_at, Member.joined_at),
+    )
+    if member is not None:
+        update_set["departed_at"] = None
+    stmt = stmt.on_conflict_do_update(index_elements=[Member.id], set_=update_set)
+    await session.execute(stmt)
+
+
+async def mark_departed(session: AsyncSession, member_id: int) -> None:
+    """Mark a member as departed, keeping the original time if already set."""
     stmt = (
-        pg_insert(Member)
-        .values(
-            id=author.id,
-            username=author.name,
-            display_name=author.display_name,
-            avatar_url=str(author.avatar.url) if author.avatar else None,
-            is_bot=author.bot,
-            joined_at=member.joined_at if member else None,
-        )
-        .on_conflict_do_update(
-            index_elements=[Member.id],
-            set_=dict(
-                username=author.name,
-                display_name=author.display_name,
-                avatar_url=str(author.avatar.url) if author.avatar else None,
-            ),
-        )
+        update(Member)
+        .where(Member.id == member_id, Member.departed_at.is_(None))
+        .values(departed_at=func.now())
     )
     await session.execute(stmt)
+
+
+# asyncpg allows at most 32767 bind parameters per statement; 1000 rows of
+# 7 columns stays well under that.
+ROSTER_CHUNK_SIZE = 1000
+
+
+async def sync_roster(
+    session: AsyncSession, members: Iterable[discord.Member]
+) -> tuple[int, int]:
+    """Make the members table match the server's current roster.
+
+    Upserts every human in ``members`` (clearing ``departed_at``) and marks
+    any recorded human who is not in the roster as departed. Does not commit.
+
+    Returns ``(synced_count, departed_count)``.
+    """
+    humans = [m for m in members if not m.bot]
+    if not humans:
+        # An empty roster almost certainly means a failed fetch; marking
+        # everyone departed would wipe out the whole server's membership.
+        logger.warning("Roster is empty; skipping sync to avoid marking all departed")
+        return 0, 0
+
+    for i in range(0, len(humans), ROSTER_CHUNK_SIZE):
+        chunk = humans[i : i + ROSTER_CHUNK_SIZE]
+        stmt = pg_insert(Member).values(
+            [
+                dict(
+                    id=m.id,
+                    username=m.name,
+                    display_name=m.display_name,
+                    avatar_url=str(m.avatar.url) if m.avatar else None,
+                    is_bot=False,
+                    joined_at=m.joined_at,
+                    departed_at=None,
+                )
+                for m in chunk
+            ]
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[Member.id],
+            set_=dict(
+                username=stmt.excluded.username,
+                display_name=stmt.excluded.display_name,
+                avatar_url=stmt.excluded.avatar_url,
+                joined_at=func.coalesce(stmt.excluded.joined_at, Member.joined_at),
+                departed_at=None,
+            ),
+        )
+        await session.execute(stmt)
+
+    roster_ids = bindparam(
+        "roster_ids", [m.id for m in humans], type_=ARRAY(BigInteger)
+    )
+    depart_stmt = (
+        update(Member)
+        .where(
+            Member.departed_at.is_(None),
+            Member.is_bot.is_(False),
+            Member.id != all_(roster_ids),
+        )
+        .values(departed_at=func.now())
+        .returning(Member.id)
+    )
+    result = await session.execute(depart_stmt)
+    departed_count = len(result.all())
+    logger.info("Roster sync: %d synced, %d departed", len(humans), departed_count)
+    return len(humans), departed_count
 
 
 async def insert_message(session: AsyncSession, message: discord.Message) -> None:

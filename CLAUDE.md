@@ -50,6 +50,8 @@ A Discord bot that tracks server activity and displays fun analytics (top words,
 - `VIZ_REGISTRY` pattern for customizable dashboard blocks — Tom Select dropdown with localStorage persistence on both pages
 - Streamlined pages: core stats as static cards, all other visualizations via Custom View dropdown
 - CDN dependencies: wordcloud2.js and Tom Select loaded in `base.html`
+- Domain vocabulary lives in `GLOSSARY.md` (Member, Departed Member, Lurker, Join Date, Year Status, …) — use those terms in code, docs and UI
+- `members` holds the full roster, not just posters: `departed_at IS NULL` = current member; rows are never deleted
 
 See the **Learning Opportunity** section below for detailed rationale on each decision.
 
@@ -80,6 +82,16 @@ The `listener.py` cog uses discord.py's `Cog.listener()` decorator to hook into 
 - **Upserts via `ON CONFLICT`** — PostgreSQL's `INSERT ... ON CONFLICT DO UPDATE` keeps metadata fresh (e.g., a user's display name) without failing on duplicates. Messages use `ON CONFLICT DO NOTHING` since message content doesn't change.
 - **Emoji counting with regex** — a compiled regex pattern matches both custom Discord emojis (`<:name:id>`) and standard Unicode emoji ranges, giving us an `emoji_count` column for analytics without a separate parsing step.
 - **Single-server design** — the bot is designed for one server, so there is no `guilds` table. Members use their Discord user ID as the primary key.
+
+### Member Roster Sync
+
+The `roster.py` cog syncs the full member list on `on_ready` and tracks `on_member_join` / `on_member_remove`; the backfill runs the same `sync_roster()` at the end. Key choices:
+
+- **Soft departure via `departed_at`** — messages reference members by foreign key, and a Departed Member's history should still count, so leaving sets a timestamp instead of deleting the row. A rejoin (or any message from a `discord.Member`) clears it.
+- **Empty-roster guard** — if Discord returns no humans, the sync does nothing; otherwise a failed fetch would mark the whole server as departed.
+- **`!= ALL(array)`, not `!= ANY`** — departures are marked in one UPDATE with the roster IDs as a single array bind parameter (an expanding `NOT IN` list would hit asyncpg's 32,767-parameter limit). `id != ANY(...)` is true for nearly every row; a SQL-shape unit test guards this because mocked sessions can't catch it.
+- **Join Date is Discord's latest join** — rejoins overwrite it; Members who left before the bot saw them have no Join Date (the timeline falls back to their first message, labelled "first seen").
+- **Dashboard counts** — the overview "Members" card counts current members (including lurkers); the User Stats dropdown lists posters only and tags departed ones "(Left)".
 
 ### Historical Backfill Script
 
