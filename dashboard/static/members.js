@@ -125,7 +125,10 @@
                     pending -= 1;
                     if (value) confirmed.set(key, value);
                     else confirmed.delete(key);
-                    if (pending === 0) setStatus("Saved", false);
+                    // Don't let another cell's success hide an undo message.
+                    if (pending === 0 && !statusEl.classList.contains("error")) {
+                        setStatus("Saved", false);
+                    }
                 },
                 function () {
                     pending -= 1;
