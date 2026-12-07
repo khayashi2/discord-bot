@@ -223,9 +223,8 @@ The `get_sentiment_trend()` query uses simple keyword lists for sentiment analys
 
 ### "Who Talks to Whom" Network
 
-The conversation flow card now includes a visual adjacency heatmap alongside the text table. Key choices:
+The conversation flow data is visualized as an adjacency heatmap, available as the `network` entry in the landing page's Custom View (`VIZ_REGISTRY`). Key choices:
 
-- **Toggle button, not replacement** — two `<button>` elements with a `toggleConvView()` function switch visibility between the heatmap `<div>` and the table `<div>`. Both are rendered on page load.
 - **Table-based heatmap** — the network uses an HTML `<table>` (not CSS grid) because the number of rows/columns is dynamic (depends on how many users are in the conversation flow data). The heatmap uses the same color interpolation pattern as the activity heatmap.
 - **Username truncation** — long display names are truncated with an ellipsis in the grid headers, with the full name available in the `title` attribute tooltip.
 

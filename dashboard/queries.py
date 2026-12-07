@@ -179,22 +179,6 @@ async def get_top_users(
     ]
 
 
-async def get_top_channels(
-    session: AsyncSession, limit: int = 10, after: datetime | None = None
-) -> list[dict]:
-    """Return the most active channels by message count."""
-    stmt = select(Channel.name, func.count().label("count")).join(
-        Message, Message.channel_id == Channel.id
-    )
-    if after:
-        stmt = stmt.where(Message.created_at >= after)
-    stmt = (
-        stmt.group_by(Channel.id).order_by(literal_column("count").desc()).limit(limit)
-    )
-    rows = (await session.execute(stmt)).all()
-    return [{"name": r.name, "count": r.count} for r in rows]
-
-
 async def get_activity_over_time(
     session: AsyncSession, days: int = 30, after: datetime | None = None
 ) -> list[dict]:
@@ -285,37 +269,6 @@ async def get_emoji_stats(session: AsyncSession, after: datetime | None = None) 
     }
 
 
-async def get_message_length_stats(
-    session: AsyncSession, after: datetime | None = None
-) -> dict:
-    """Return message length distribution stats."""
-    base = select(func.count()).select_from(Message)
-    avg_q = select(func.coalesce(func.avg(Message.content_length), 0))
-    max_q = select(func.coalesce(func.max(Message.content_length), 0))
-    if after:
-        base = base.where(Message.created_at >= after)
-        avg_q = avg_q.where(Message.created_at >= after)
-        max_q = max_q.where(Message.created_at >= after)
-
-    avg_length = await session.scalar(avg_q)
-    max_length = await session.scalar(max_q)
-
-    short_q = base.where(Message.content_length < 50)
-    medium_q = base.where(Message.content_length.between(50, 200))
-    long_q = base.where(Message.content_length > 200)
-    short = await session.scalar(short_q)
-    medium = await session.scalar(medium_q)
-    long_ = await session.scalar(long_q)
-
-    return {
-        "avg_length": round(float(avg_length or 0)),
-        "max_length": max_length or 0,
-        "short": short or 0,
-        "medium": medium or 0,
-        "long": long_ or 0,
-    }
-
-
 async def get_all_members(session: AsyncSession) -> list[dict]:
     """Return all non-bot members sorted by display name."""
     stmt = (
@@ -358,32 +311,6 @@ async def get_user_top_words(
 
     return [
         {"word": word, "count": count} for word, count in counter.most_common(limit)
-    ]
-
-
-async def get_user_top_emoji(
-    session: AsyncSession, member_id: int, limit: int = 3
-) -> list[dict]:
-    """Return the most used emoji for a specific user."""
-    stmt = (
-        select(Message.content)
-        .where(
-            Message.author_id == member_id,
-            Message.emoji_count > 0,
-            Message.content.isnot(None),
-        )
-        .order_by(Message.created_at.desc())
-        .limit(2000)  # Cap to bound memory usage on large histories
-    )
-    rows = (await session.execute(stmt)).scalars().all()
-
-    emoji_counter: Counter[str] = Counter()
-    for content in rows:
-        emoji_counter.update(EMOJI_PATTERN.findall(content))
-
-    return [
-        {"emoji": emoji, "count": count}
-        for emoji, count in emoji_counter.most_common(limit)
     ]
 
 
@@ -477,46 +404,6 @@ async def get_user_activity_over_time(
         day_str = (cutoff + timedelta(days=i)).strftime("%Y-%m-%d")
         result.append({"day": day_str, "count": counts_by_day.get(day_str, 0)})
     return result
-
-
-async def get_user_top_channels(
-    session: AsyncSession, member_id: int, limit: int = 10
-) -> list[dict]:
-    """Return the channels where a specific user posts most."""
-    stmt = (
-        select(Channel.name, func.count().label("count"))
-        .join(Message, Message.channel_id == Channel.id)
-        .where(Message.author_id == member_id)
-        .group_by(Channel.id)
-        .order_by(literal_column("count").desc())
-        .limit(limit)
-    )
-    rows = (await session.execute(stmt)).all()
-    return [{"name": r.name, "count": r.count} for r in rows]
-
-
-async def get_user_message_length_distribution(
-    session: AsyncSession, member_id: int
-) -> dict:
-    """Return message length distribution for a specific user."""
-    base = (
-        select(func.count()).select_from(Message).where(Message.author_id == member_id)
-    )
-    avg_length = await session.scalar(
-        select(func.coalesce(func.avg(Message.content_length), 0)).where(
-            Message.author_id == member_id
-        )
-    )
-    short = await session.scalar(base.where(Message.content_length < 50))
-    medium = await session.scalar(base.where(Message.content_length.between(50, 200)))
-    long_ = await session.scalar(base.where(Message.content_length > 200))
-
-    return {
-        "avg_length": round(float(avg_length or 0)),
-        "short": short or 0,
-        "medium": medium or 0,
-        "long": long_ or 0,
-    }
 
 
 async def get_user_top_profanity_words(
