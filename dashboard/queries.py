@@ -1683,80 +1683,86 @@ async def get_timeline_start_year(session: AsyncSession, guild_id: int) -> int:
     return server_start_year(guild_id, [min_join, min_msg])
 
 
-async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
-    """Return everything the Member Timeline page needs as plain data.
+def empty_member_timeline() -> dict:
+    """Return Member Timeline data with no Members (used when loading fails)."""
+    return {
+        "years": [datetime.now(UTC).year],
+        "members": [],
+        "statuses": [],
+        "message_counts": {},
+    }
 
-    Member IDs are strings because Discord snowflakes exceed JavaScript's
-    Number.MAX_SAFE_INTEGER. Years are UTC calendar years.
+
+async def _member_message_activity(
+    session: AsyncSession,
+) -> tuple[dict[int, datetime], dict[str, dict[str, int]]]:
+    """Scan human Members' messages once for first-seen dates and yearly counts.
+
+    Returns ``(first_seen, message_counts)``: first_seen maps member ID to the
+    earliest message time; message_counts maps member ID (str) to
+    ``{year (str): count}`` in UTC calendar years.
     """
-    first_seen_sq = (
-        select(
-            Message.author_id.label("author_id"),
-            func.min(Message.created_at).label("first_seen"),
-        )
-        .group_by(Message.author_id)
-        .subquery()
-    )
-    member_stmt = (
-        select(
-            Member.id,
-            Member.username,
-            Member.display_name,
-            Member.avatar_url,
-            Member.joined_at,
-            Member.departed_at,
-            first_seen_sq.c.first_seen,
-        )
-        .outerjoin(first_seen_sq, first_seen_sq.c.author_id == Member.id)
-        .where(Member.is_bot.is_(False))
-    )
-    rows = (await session.execute(member_stmt)).all()
-
-    members = []
-    for r in rows:
-        anchor = r.joined_at or r.first_seen
-        members.append(
-            {
-                "id": str(r.id),
-                "display_name": r.display_name or r.username,
-                "username": r.username,
-                "avatar_url": r.avatar_url,
-                "joined_at": r.joined_at.isoformat() if r.joined_at else None,
-                "first_seen": r.first_seen.isoformat() if r.first_seen else None,
-                "departed": r.departed_at is not None,
-                "lurker": r.departed_at is None and r.first_seen is None,
-                "group_year": anchor.astimezone(UTC).year if anchor else None,
-                "group_by_first_seen": r.joined_at is None and r.first_seen is not None,
-                "_anchor": anchor,
-            }
-        )
-    members.sort(
-        key=lambda m: (
-            m["group_year"] is None,
-            m["group_year"] or 0,
-            m["_anchor"].timestamp() if m["_anchor"] else 0,
-            m["display_name"].lower(),
-        )
-    )
-    for m in members:
-        del m["_anchor"]
-
-    start_year = await get_timeline_start_year(session, guild_id)
-
     # Pin to UTC: EXTRACT on timestamptz otherwise uses the session time zone
     year_col = func.extract("year", func.timezone("UTC", Message.created_at))
-    count_rows = (
-        await session.execute(
-            select(Message.author_id, year_col.label("yr"), func.count()).group_by(
-                Message.author_id, year_col
+    stmt = (
+        select(
+            Message.author_id,
+            year_col.label("yr"),
+            func.count(),
+            func.min(Message.created_at),
+        )
+        .join(Member, Member.id == Message.author_id)
+        .where(Member.is_bot.is_(False))
+        .group_by(Message.author_id, year_col)
+    )
+    first_seen: dict[int, datetime] = {}
+    message_counts: dict[str, dict[str, int]] = {}
+    for author_id, yr, count, earliest in (await session.execute(stmt)).all():
+        message_counts.setdefault(str(author_id), {})[str(int(yr))] = count
+        if author_id not in first_seen or earliest < first_seen[author_id]:
+            first_seen[author_id] = earliest
+    return first_seen, message_counts
+
+
+def build_timeline_members(rows, first_seen: dict[int, datetime]) -> list[dict]:
+    """Turn Member rows into sidebar entries, sorted by group year then date.
+
+    Members are grouped by Join Date year, or by first-seen year when the Join
+    Date is unknown; Members with neither go last under "Unknown".
+    """
+    entries = []
+    for r in rows:
+        seen = first_seen.get(r.id)
+        anchor = r.joined_at or seen
+        entries.append(
+            (
+                anchor,
+                {
+                    "id": str(r.id),
+                    "display_name": r.display_name or r.username,
+                    "username": r.username,
+                    "avatar_url": r.avatar_url,
+                    "joined_at": r.joined_at.isoformat() if r.joined_at else None,
+                    "first_seen": seen.isoformat() if seen else None,
+                    "departed": r.departed_at is not None,
+                    "lurker": r.departed_at is None and seen is None,
+                    "group_year": anchor.astimezone(UTC).year if anchor else None,
+                },
             )
         )
-    ).all()
-    message_counts: dict[str, dict[str, int]] = {}
-    for author_id, yr, count in count_rows:
-        message_counts.setdefault(str(author_id), {})[str(int(yr))] = count
+    entries.sort(
+        key=lambda e: (
+            e[0] is None,
+            e[0].timestamp() if e[0] else 0,
+            e[1]["display_name"].lower(),
+        )
+    )
+    return [member for _, member in entries]
 
-    status_rows = (
+
+async def _all_year_statuses(session: AsyncSession) -> list[dict]:
+    """Return every saved Year Status with the member ID as a string."""
+    rows = (
         await session.execute(
             select(
                 YearStatus.member_id,
@@ -1766,19 +1772,41 @@ async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
             )
         )
     ).all()
-    statuses = [
+    return [
         {
             "member_id": str(r.member_id),
             "year": r.year,
             "status": r.status,
             "note": r.note,
         }
-        for r in status_rows
+        for r in rows
     ]
+
+
+async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
+    """Return everything the Member Timeline page needs as plain data.
+
+    Member IDs are strings because Discord snowflakes exceed JavaScript's
+    Number.MAX_SAFE_INTEGER. Years are UTC calendar years.
+    """
+    member_rows = (
+        await session.execute(
+            select(
+                Member.id,
+                Member.username,
+                Member.display_name,
+                Member.avatar_url,
+                Member.joined_at,
+                Member.departed_at,
+            ).where(Member.is_bot.is_(False))
+        )
+    ).all()
+    first_seen, message_counts = await _member_message_activity(session)
+    start_year = await get_timeline_start_year(session, guild_id)
 
     return {
         "years": list(range(start_year, datetime.now(UTC).year + 1)),
-        "members": members,
-        "statuses": statuses,
+        "members": build_timeline_members(member_rows, first_seen),
+        "statuses": await _all_year_statuses(session),
         "message_counts": message_counts,
     }

@@ -3,19 +3,22 @@
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from dashboard.queries import (
     cutoff_from_range,
+    empty_member_timeline,
     get_activity_heatmap,
     get_activity_over_time,
     get_all_members,
@@ -51,7 +54,7 @@ from dashboard.queries import (
     get_word_cloud_data,
 )
 from db.database import async_session
-from db.models import Member
+from db.models import Member, YearStatusValue
 from db.operations import clear_year_status, set_year_status
 
 _BASE = Path(__file__).parent
@@ -251,12 +254,7 @@ async def members_page(request: Request) -> HTMLResponse:
             timeline = await get_member_timeline(session, settings.DISCORD_GUILD_ID)
     except Exception:
         logger.exception("Failed to load member timeline data")
-        timeline = {
-            "years": [datetime.now(UTC).year],
-            "members": [],
-            "statuses": [],
-            "message_counts": {},
-        }
+        timeline = {**empty_member_timeline(), "error": True}
 
     return templates.TemplateResponse(
         request=request,
@@ -268,7 +266,7 @@ async def members_page(request: Request) -> HTMLResponse:
 class YearStatusBody(BaseModel):
     """Request body for setting a Member's Year Status."""
 
-    status: Literal["active", "inactive", "not_relevant"]
+    status: YearStatusValue
     note: str | None = Field(default=None, max_length=200)
 
     @field_validator("note")
@@ -280,7 +278,15 @@ class YearStatusBody(BaseModel):
         return value.strip() or None
 
 
-async def _require_human_member(session, member_id: int, allow_bot: bool) -> None:
+# Path parameters are bounded so out-of-range values get a 422 instead of
+# overflowing the BIGINT / INTEGER columns (which asyncpg reports as a 500).
+MemberIdPath = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
+YearPath = Annotated[int, PathParam(ge=1, le=9999)]
+
+
+async def _require_member(
+    session: AsyncSession, member_id: int, allow_bot: bool
+) -> None:
     """Raise 404 unless the member exists (and is not a bot, if required)."""
     stmt = select(func.count()).select_from(Member).where(Member.id == member_id)
     if not allow_bot:
@@ -289,17 +295,19 @@ async def _require_human_member(session, member_id: int, allow_bot: bool) -> Non
         raise HTTPException(status_code=404, detail="Member not found")
 
 
-async def _valid_year_range(session) -> tuple[int, int]:
+async def _valid_year_range(session: AsyncSession) -> tuple[int, int]:
     """Return the (first, last) year the Member Timeline accepts."""
     first = await get_timeline_start_year(session, settings.DISCORD_GUILD_ID)
     return first, datetime.now(UTC).year
 
 
 @app.put("/api/members/{member_id}/years/{year}")
-async def put_year_status(member_id: int, year: int, body: YearStatusBody) -> dict:
+async def put_year_status(
+    member_id: MemberIdPath, year: YearPath, body: YearStatusBody
+) -> dict:
     """Set a Member's Year Status for one year."""
     async with async_session() as session:
-        await _require_human_member(session, member_id, allow_bot=False)
+        await _require_member(session, member_id, allow_bot=False)
         first, last = await _valid_year_range(session)
         if not first <= year <= last:
             raise HTTPException(
@@ -316,10 +324,10 @@ async def put_year_status(member_id: int, year: int, body: YearStatusBody) -> di
 
 
 @app.delete("/api/members/{member_id}/years/{year}", status_code=204)
-async def delete_year_status(member_id: int, year: int) -> Response:
+async def delete_year_status(member_id: MemberIdPath, year: YearPath) -> Response:
     """Clear a Member's Year Status for one year (idempotent)."""
     async with async_session() as session:
-        await _require_human_member(session, member_id, allow_bot=True)
+        await _require_member(session, member_id, allow_bot=True)
         await clear_year_status(session, member_id, year)
         await session.commit()
     return Response(status_code=204)

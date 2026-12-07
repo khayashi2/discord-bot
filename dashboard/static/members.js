@@ -84,6 +84,11 @@
 
     // ---- API -------------------------------------------------------------
     var queues = new Map(); // key -> promise, keeps writes to one cell in order
+    var latestSeq = new Map(); // key -> sequence number of the newest change
+    var seq = 0;
+    // key -> last value the server confirmed (absent = Unplaced). Rollbacks
+    // restore this, never an optimistic value that may not have been saved.
+    var confirmed = new Map(state.statuses);
 
     function sendToApi(memberId, year, value) {
         var url = "/api/members/" + memberId + "/years/" + year;
@@ -102,7 +107,8 @@
     /** Apply `value` (or null to clear) optimistically, save, roll back on failure. */
     function applyChange(memberId, year, value) {
         var key = statusKey(memberId, year);
-        var previous = state.statuses.get(key) || null;
+        var mySeq = ++seq;
+        latestSeq.set(key, mySeq);
         if (value) state.statuses.set(key, value);
         else state.statuses.delete(key);
         render();
@@ -114,24 +120,27 @@
         });
         queues.set(key, chain.catch(function () {}));
         chain
-            .then(function () {
-                pending -= 1;
-                if (pending === 0) setStatus("Saved", false);
-            })
-            .catch(function () {
-                pending -= 1;
-                // Only undo if no newer change to this cell has replaced ours;
-                // otherwise we'd clobber a later edit that may have saved fine.
-                var stillOurs = value
-                    ? state.statuses.get(key) === value
-                    : !state.statuses.has(key);
-                if (stillOurs) {
-                    if (previous) state.statuses.set(key, previous);
+            .then(
+                function () {
+                    pending -= 1;
+                    if (value) confirmed.set(key, value);
+                    else confirmed.delete(key);
+                    if (pending === 0) setStatus("Saved", false);
+                },
+                function () {
+                    pending -= 1;
+                    // A newer change to this cell is still queued; it decides
+                    // what the cell ends up as, so don't undo underneath it.
+                    if (latestSeq.get(key) !== mySeq) return;
+                    // Writes to one cell run in order, so every earlier one has
+                    // settled and `confirmed` is what the server now holds.
+                    var saved = confirmed.get(key);
+                    if (saved) state.statuses.set(key, saved);
                     else state.statuses.delete(key);
                     render();
+                    setStatus("Couldn’t save — change undone", true);
                 }
-                setStatus("Couldn’t save — change undone", true);
-            });
+            );
     }
 
     // ---- Rendering ---------------------------------------------------------
@@ -158,12 +167,14 @@
 
     function buildAvatar(m) {
         function fallback() {
-            return el("div", "avatar-fallback", m.display_name.charAt(0) || "?");
+            // Array.from splits by code point, so an emoji stays whole.
+            return el("div", "avatar-fallback", Array.from(m.display_name)[0] || "?");
         }
         if (!m.avatar_url) return fallback();
         var img = el("img", "avatar");
         img.alt = "";
         img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
         img.src = m.avatar_url;
         img.addEventListener("error", function () {
             img.replaceWith(fallback());
@@ -440,7 +451,12 @@
         sidebarEl.scrollTop = sidebarScroll;
     }
 
-    searchEl.addEventListener("input", render);
+    // Debounce typing: each render rebuilds the board and its Sortables.
+    var searchTimer = null;
+    searchEl.addEventListener("input", function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(render, 150);
+    });
     filterEl.addEventListener("change", render);
     render();
     // Show the newest years first on load.
