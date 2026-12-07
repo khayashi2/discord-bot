@@ -49,7 +49,7 @@ Arguments: `$ARGUMENTS` (optional branch name, defaults to current branch)
    ```
    Confirm `bot`, `dashboard`, and `db` are all in a healthy/running state. If the dashboard is up, also check:
    ```bash
-   curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/
+   curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/
    ```
    Expect a 200 status.
 

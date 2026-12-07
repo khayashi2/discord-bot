@@ -47,12 +47,12 @@ Arguments: `$ARGUMENTS` (optional: `--skip-backfill` to skip the backfill step)
    ```
    Also verify the dashboard responds:
    ```bash
-   curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/
+   curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/
    ```
 
 7. **Report to the user:**
    - Backfill results (messages ingested, skipped channels) — or note it was skipped
    - All running services and their status
-   - Dashboard URL: http://localhost:8000
+   - Dashboard URL: http://localhost:8080
    - How to view logs: `docker compose logs -f bot` or `docker compose logs -f dashboard`
    - How to stop: `docker compose down`

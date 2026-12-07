@@ -15,7 +15,7 @@ Arguments: `$ARGUMENTS` (optional: `bot`, `dashboard`, or `all` — if omitted, 
 ## Steps
 
 1. **Pick services to start** — if no argument provided, ask the user:
-   - `dashboard` — start db + dashboard (browse at http://localhost:8000)
+   - `dashboard` — start db + dashboard (browse at http://localhost:8080)
    - `bot` — start db + bot (watch bot logs)
    - `all` — start db + bot + dashboard
 
@@ -46,11 +46,11 @@ Arguments: `$ARGUMENTS` (optional: `bot`, `dashboard`, or `all` — if omitted, 
    ```
    If dashboard was started, also verify it responds:
    ```bash
-   curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/
+   curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/
    ```
 
 7. **Report to the user:**
    - Which services are running
-   - Dashboard URL: http://localhost:8000 (if started)
+   - Dashboard URL: http://localhost:8080 (if started)
    - How to view logs: `docker compose logs -f <service>`
    - How to stop: `docker compose down`

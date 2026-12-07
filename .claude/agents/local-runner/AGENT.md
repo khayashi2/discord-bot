@@ -68,7 +68,7 @@ Capture full output. Report:
 docker compose up -d dashboard
 # Wait for dashboard to be ready (up to 15 seconds)
 for i in $(seq 1 15); do
-  STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/ 2>/dev/null)
+  STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ 2>/dev/null)
   [ "$STATUS" = "200" ] && break
   sleep 1
 done
@@ -76,7 +76,7 @@ echo "$STATUS"
 ```
 Check that the dashboard responds with HTTP 200. If it has API endpoints, test a few:
 ```bash
-curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/api/health
+curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health
 ```
 After verification, you may leave services running (the user may want to inspect them).
 
@@ -101,7 +101,7 @@ After verification, you may leave services running (the user may want to inspect
 (include failure details if any)
 
 ### Dashboard
-✅ HTTP 200 at localhost:8000 / ❌ Not responding (details)
+✅ HTTP 200 at localhost:8080 / ❌ Not responding (details)
 
 ## Overall: ✅ PASS / ❌ FAIL
 (if FAIL, list what needs fixing before code review)
