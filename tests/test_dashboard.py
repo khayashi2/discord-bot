@@ -392,6 +392,40 @@ async def test_user_page_returns_html():
 
 
 @pytest.mark.asyncio
+async def test_user_page_tags_departed_members():
+    """Departed members appear in the dropdown tagged "(Left)"."""
+    members = [
+        {
+            "id": 1,
+            "username": "alice",
+            "display_name": "Alice",
+            "avatar_url": None,
+            "departed": False,
+        },
+        {
+            "id": 2,
+            "username": "bob",
+            "display_name": "Bob",
+            "avatar_url": None,
+            "departed": True,
+        },
+    ]
+    with ExitStack() as stack:
+        _patch_session(stack)
+        stack.enter_context(
+            patch("dashboard.app.get_all_members", AsyncMock(return_value=members))
+        )
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/user")
+
+        assert response.status_code == 200
+        assert "Bob (Left)" in response.text
+        assert "Alice (Left)" not in response.text
+
+
+@pytest.mark.asyncio
 async def test_user_stats_api_returns_json():
     """User stats API should return JSON with analytics for an existing member."""
     with ExitStack() as stack:

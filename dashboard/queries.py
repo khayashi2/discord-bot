@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, literal_column, select
+from sqlalchemy import exists, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -114,7 +114,7 @@ async def get_overview(session: AsyncSession, after: datetime | None = None) -> 
     total_members = (
         select(func.count())
         .select_from(Member)
-        .where(Member.is_bot.is_(False))
+        .where(Member.is_bot.is_(False), Member.departed_at.is_(None))
         .scalar_subquery()
         .label("total_members")
     )
@@ -270,10 +270,22 @@ async def get_emoji_stats(session: AsyncSession, after: datetime | None = None) 
 
 
 async def get_all_members(session: AsyncSession) -> list[dict]:
-    """Return all non-bot members sorted by display name."""
+    """Return non-bot members who have posted, sorted by display name.
+
+    Includes Departed Members (flagged via ``departed``); excludes lurkers.
+    """
     stmt = (
-        select(Member.id, Member.username, Member.display_name, Member.avatar_url)
-        .where(Member.is_bot.is_(False))
+        select(
+            Member.id,
+            Member.username,
+            Member.display_name,
+            Member.avatar_url,
+            Member.departed_at,
+        )
+        .where(
+            Member.is_bot.is_(False),
+            exists().where(Message.author_id == Member.id),
+        )
         .order_by(func.coalesce(Member.display_name, Member.username))
     )
     rows = (await session.execute(stmt)).all()
@@ -283,6 +295,7 @@ async def get_all_members(session: AsyncSession) -> list[dict]:
             "username": r.username,
             "display_name": r.display_name or r.username,
             "avatar_url": r.avatar_url,
+            "departed": r.departed_at is not None,
         }
         for r in rows
     ]

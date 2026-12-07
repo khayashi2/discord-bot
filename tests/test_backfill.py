@@ -125,3 +125,4 @@ async def test_main_requests_message_content_intent():
 
     intents = client_cls.call_args.kwargs["intents"]
     assert intents.message_content is True
+    assert intents.members is True

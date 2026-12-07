@@ -14,6 +14,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 
 - **Live Message Tracking** — the bot listens to every message in your server and stores it in PostgreSQL (content, author, channel, emoji count, attachments, and more)
 - **Upsert Strategy** — channels and members are automatically upserted so metadata stays fresh without duplicates
+- **Member Roster Sync** — at startup the bot records the full member list (including lurkers who have never posted), then tracks joins and leaves. Departed Members are kept, not deleted. The overview "Members" card counts current members only, and User Stats lists departed posters tagged "(Left)"
 - **Historical Backfill** — a one-off script ingests all past messages from every text channel, with batched commits and per-channel error handling
 - **Web Dashboard** — a FastAPI-powered analytics dashboard with a streamlined landing page: daily/weekly digest, overview stats, channel activity, activity trend, most active users, a customizable visualization block, and awards & superlatives. All other visualizations (word cloud, top words, profanity, emoji, sentiment, heatmap, vocabulary diversity, conversation flow, peak hours, reaction time kings, server growth, catchphrases, brainrot leaderboard, brainrot terms, brainrot trend) are accessible via the Custom View dropdown
 - **Customizable Dashboard Block** — a dropdown (Tom Select) on both the landing page and user stats page where end-users can choose which visualization to display; the card heading dynamically shows the selected visualization name (e.g., "Word Cloud" instead of "Custom View"); selection persists via localStorage
@@ -65,7 +66,7 @@ Then edit `.env`:
 | Variable | What to set |
 | --- | --- |
 | `DISCORD_TOKEN` | Bot token from step 1 (required) |
-| `DISCORD_GUILD_ID` | Server ID from step 1 (required for the backfill) |
+| `DISCORD_GUILD_ID` | Server ID from step 1 (required for roster sync and backfill) |
 | `POSTGRES_PASSWORD` | Any strong password. Postgres is initialized with it on first start |
 | `POSTGRES_HOST` | `db` when running everything in Docker (the default). `localhost` when running Python directly on your machine (see [Running without Docker](#running-without-docker)) |
 | `DASHBOARD_PORT` / `HEALTH_PORT` | Leave at `8080`. If the host injects a `PORT` variable (Cloud Run, Railway), it overrides both |
@@ -240,6 +241,16 @@ This section documents the "why" behind key decisions — useful context if you'
 **Why:** Batching avoids holding a giant uncommitted transaction in memory. The `ON CONFLICT DO NOTHING` on messages makes the script idempotent — you can safely re-run it after a crash and it picks up where it left off (already-inserted messages are skipped). Bot messages are filtered out since they don't represent real user activity.
 
 **Consider:** The script runs sequentially through channels (no parallelism). This is intentional — parallel channel fetches would compound Discord's rate limits and make error handling harder. For a single server, sequential iteration is simple and reliable. discord.py's built-in rate limiter handles API throttling transparently.
+
+### Member Roster Sync
+
+**What:** On startup the bot fetches the full member list from Discord and upserts every human (bots are excluded), including lurkers who have never posted. It then marks anyone previously recorded but no longer in the server as departed. `on_member_join` and `on_member_remove` keep this current while the bot runs. The backfill script runs the same sync at the end.
+
+**Why:** Departures are recorded in a nullable `members.departed_at` column rather than by deleting rows, because messages reference members by foreign key and a departed person's history should still count in the analytics. The sync refuses to run on an empty roster, since a failed fetch would otherwise mark the entire server as departed. Departures are marked in one `UPDATE ... WHERE id != ALL(:roster_ids)` with the IDs sent as a single array bind parameter, instead of a `NOT IN (...)` list that expands to one bind parameter per member and hits asyncpg's 32,767 limit on large servers. The upsert is chunked at 1,000 rows for the same reason.
+
+**Pitfall:** `id != ANY(array)` reads like "not in the array" but means "differs from *at least one* element", which is true for almost every row. The first draft of this feature used it and would have marked the entire server as departed. The mocked unit tests couldn't catch it, so a test now compiles the statement and asserts on the SQL, and the logic was verified against a real PostgreSQL.
+
+**Consider:** `joined_at` is Discord's most recent join, so a member who leaves and rejoins gets the newer date. Only the latest join is kept. A departure noticed at startup (the member left while the bot was offline) is stamped with the time the bot noticed, not the real time they left, so `departed_at` is approximate. This feature relies on the privileged Server Members intent being enabled in the Discord developer portal.
 
 ### Analytics Dashboard Architecture
 

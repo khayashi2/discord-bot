@@ -48,6 +48,10 @@ class Member(Base):
     avatar_url: Mapped[str | None] = mapped_column(String(512))
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # NULL = Current Member; non-NULL = Departed Member. This is when the bot
+    # noticed the departure, which is only approximate if it was detected at
+    # startup (the member may have left while the bot was offline).
+    departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -5,11 +5,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from db.operations import (
     EMOJI_PATTERN,
     count_emojis,
     insert_message,
+    mark_departed,
+    sync_roster,
     upsert_channel,
     upsert_member,
 )
@@ -114,3 +117,73 @@ class TestInsertMessage:
         msg.content = None
         await insert_message(session, msg)
         session.execute.assert_called_once()
+
+
+def _roster_member(member_id, *, bot=False):
+    m = MagicMock()
+    m.id = member_id
+    m.name = f"user{member_id}"
+    m.display_name = f"User {member_id}"
+    m.avatar = None
+    m.bot = bot
+    m.joined_at = datetime(2024, 6, 1, tzinfo=UTC)
+    return m
+
+
+def _session_with_departed(ids=()):
+    session = AsyncMock()
+    result = MagicMock()
+    result.all.return_value = [(i,) for i in ids]
+    session.execute.return_value = result
+    return session
+
+
+class TestMarkDeparted:
+    @pytest.mark.asyncio
+    async def test_executes_update_once(self):
+        session = AsyncMock()
+        await mark_departed(session, 123)
+        session.execute.assert_called_once()
+
+
+class TestSyncRoster:
+    @pytest.mark.asyncio
+    async def test_empty_roster_is_a_noop(self):
+        session = _session_with_departed()
+        assert await sync_roster(session, []) == (0, 0)
+        session.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_all_bot_roster_is_a_noop(self):
+        session = _session_with_departed()
+        members = [_roster_member(1, bot=True), _roster_member(2, bot=True)]
+        assert await sync_roster(session, members) == (0, 0)
+        session.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_filters_bots_and_returns_counts(self):
+        session = _session_with_departed(ids=[7, 8])
+        members = [_roster_member(1), _roster_member(2), _roster_member(3, bot=True)]
+        assert await sync_roster(session, members) == (2, 2)
+        # one upsert chunk + one departure update
+        assert session.execute.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_departure_filter_uses_not_equal_all(self):
+        """'id != ANY(roster)' is true for almost every row and would mark the
+        whole server departed; the filter must be 'id != ALL(roster)'."""
+        session = _session_with_departed()
+        await sync_roster(session, [_roster_member(1), _roster_member(2)])
+        depart_stmt = session.execute.call_args_list[-1].args[0]
+        sql = str(depart_stmt.compile(dialect=postgresql.dialect()))
+        assert "!= ALL" in sql
+        assert "ANY" not in sql
+
+    @pytest.mark.asyncio
+    async def test_chunks_large_rosters(self):
+        session = _session_with_departed()
+        members = [_roster_member(i) for i in range(1, 2501)]
+        synced, departed = await sync_roster(session, members)
+        assert (synced, departed) == (2500, 0)
+        # 3 upsert chunks (1000 + 1000 + 500) + 1 departure update
+        assert session.execute.call_count == 4
