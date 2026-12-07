@@ -1,13 +1,16 @@
 """FastAPI dashboard entry point."""
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
 from config import settings
@@ -24,11 +27,13 @@ from dashboard.queries import (
     get_conversation_flow,
     get_digest,
     get_emoji_stats,
+    get_member_timeline,
     get_overview,
     get_peak_hours,
     get_profanity_leaderboard,
     get_reaction_time_kings,
     get_sentiment_trend,
+    get_timeline_start_year,
     get_top_brainrot_terms,
     get_top_users,
     get_top_words,
@@ -47,6 +52,7 @@ from dashboard.queries import (
 )
 from db.database import async_session
 from db.models import Member
+from db.operations import clear_year_status, set_year_status
 
 _BASE = Path(__file__).parent
 
@@ -235,6 +241,88 @@ async def user_stats_api(
                     "total_keyword_hits": 0,
                 },
             }
+
+
+@app.get("/members", response_class=HTMLResponse)
+async def members_page(request: Request) -> HTMLResponse:
+    """Render the Member Timeline page."""
+    try:
+        async with async_session() as session:
+            timeline = await get_member_timeline(session, settings.DISCORD_GUILD_ID)
+    except Exception:
+        logger.exception("Failed to load member timeline data")
+        timeline = {
+            "years": [datetime.now(UTC).year],
+            "members": [],
+            "statuses": [],
+            "message_counts": {},
+        }
+
+    return templates.TemplateResponse(
+        request=request,
+        name="members.html",
+        context={"title": "Member Timeline", "timeline": timeline},
+    )
+
+
+class YearStatusBody(BaseModel):
+    """Request body for setting a Member's Year Status."""
+
+    status: Literal["active", "inactive", "not_relevant"]
+    note: str | None = Field(default=None, max_length=200)
+
+    @field_validator("note")
+    @classmethod
+    def _strip_note(cls, value: str | None) -> str | None:
+        """Strip whitespace; an empty note becomes None."""
+        if value is None:
+            return None
+        return value.strip() or None
+
+
+async def _require_human_member(session, member_id: int, allow_bot: bool) -> None:
+    """Raise 404 unless the member exists (and is not a bot, if required)."""
+    stmt = select(func.count()).select_from(Member).where(Member.id == member_id)
+    if not allow_bot:
+        stmt = stmt.where(Member.is_bot.is_(False))
+    if not await session.scalar(stmt):
+        raise HTTPException(status_code=404, detail="Member not found")
+
+
+async def _valid_year_range(session) -> tuple[int, int]:
+    """Return the (first, last) year the Member Timeline accepts."""
+    first = await get_timeline_start_year(session, settings.DISCORD_GUILD_ID)
+    return first, datetime.now(UTC).year
+
+
+@app.put("/api/members/{member_id}/years/{year}")
+async def put_year_status(member_id: int, year: int, body: YearStatusBody) -> dict:
+    """Set a Member's Year Status for one year."""
+    async with async_session() as session:
+        await _require_human_member(session, member_id, allow_bot=False)
+        first, last = await _valid_year_range(session)
+        if not first <= year <= last:
+            raise HTTPException(
+                status_code=422, detail=f"Year must be between {first} and {last}"
+            )
+        await set_year_status(session, member_id, year, body.status, body.note)
+        await session.commit()
+    return {
+        "member_id": str(member_id),
+        "year": year,
+        "status": body.status,
+        "note": body.note,
+    }
+
+
+@app.delete("/api/members/{member_id}/years/{year}", status_code=204)
+async def delete_year_status(member_id: int, year: int) -> Response:
+    """Clear a Member's Year Status for one year (idempotent)."""
+    async with async_session() as session:
+        await _require_human_member(session, member_id, allow_bot=True)
+        await clear_year_status(session, member_id, year)
+        await session.commit()
+    return Response(status_code=204)
 
 
 @app.get("/health")

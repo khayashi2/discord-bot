@@ -34,6 +34,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 - **Message Sentiment Trend** — a dual-line chart tracking daily positive and negative keyword hits, with a disclaimer that it's keyword-based, not AI-powered
 - **Catchphrase Lifespans** — automatically detects multi-word phrases (2-4 word n-grams) that spike in usage across multiple users, tracks their lifecycle (rising, peaked, or dead), and shows weekly usage timelines. Available on both the landing page and user stats page via Custom View
 - **Brainrot / Meme Leaderboard** — ranks users by brainrot vocabulary usage (skibidi, rizz, sigma, no cap, etc.) using a configurable word list (`config/brainrot.txt`), plus copypasta detection for repeated messages. Three Custom View visualizations on the landing page (leaderboard, top terms, trend over time) and per-user brainrot stats on the user page
+- **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens
 
 ## Getting Started
 
@@ -172,10 +173,12 @@ The Docker image runs the dashboard by default and listens on the platform's `PO
 │   ├── templates/        # Jinja2 HTML templates
 │   │   ├── base.html     # Shared layout (nav, head, scripts)
 │   │   ├── index.html    # Main dashboard page
-│   │   └── user.html     # Per-user stats page
+│   │   ├── user.html     # Per-user stats page
+│   │   └── members.html  # Member Timeline page
 │   └── static/           # CSS, JS (Chart.js rendering)
 │       ├── dashboard.js  # Main dashboard charts
-│       └── user.js       # User stats client-side rendering
+│       ├── user.js       # User stats client-side rendering
+│       └── members.js    # Member Timeline board (SortableJS)
 ├── db/                   # Database layer
 │   ├── models.py         # SQLAlchemy ORM models
 │   ├── database.py       # Async engine & session
@@ -403,6 +406,21 @@ This section documents the "why" behind key decisions — useful context if you'
 **Why:** Brainrot/meme vocabulary is a defining part of online communities, especially on Discord. Tracking it adds a fun, culturally relevant dimension to the analytics. The stacked bar chart separates keyword hits from copypasta so you can see *how* someone is brainrot — through vocabulary or through message repetition.
 
 **Consider:** Unlike profanity (all 3+ letter single words matching `WORD_PATTERN`), brainrot terms include short tokens ("fr", 2 chars) and multi-word phrases ("no cap", "vibe check"). This required custom matching logic — a compiled regex with `\b` word boundaries for single words, plus substring search with boundary checks for multi-word phrases. Multi-word phrases are matched first, and any single-word match that falls inside an already-matched phrase span is skipped to prevent double-counting (e.g., "cap" inside "no cap"). The matching structures are cached at module level since the word list is loaded once. Server-wide copypasta requires 3+ identical messages from 2+ users (intentionally different from per-user "repeated messages" which counts self-duplicates).
+
+### Member Timeline
+
+**What:** The `/members` page shows one column per UTC calendar year, from the Server's creation year to the current year, each with Active / Inactive / Not Relevant drop zones. A sidebar lists every Member (bots excluded), grouped by Join Date year, or by First Seen Date (first message) when the Join Date is unknown. Dragging a Member into a zone saves a Year Status through `PUT /api/members/{id}/years/{year}`; the x button or dragging back to the sidebar calls `DELETE`. Clicking a placed card edits its Status Note inline.
+
+**Why:**
+- **Manual Year Statuses.** Whether someone was "active" in a year is a human judgement, so the data only hints (message counts, join and first-seen dates) and a person decides. Statuses live in a `year_statuses` table keyed by `(member_id, year)`, so a Member has at most one per year, with a check constraint on the allowed values.
+- **Unplaced is not Inactive.** No row means nobody has judged that year yet; Inactive is a decision. Keeping them apart stops the board from implying judgements nobody made.
+- **Server Creation Date from the snowflake.** Discord IDs embed their creation time, so the first column comes from `DISCORD_GUILD_ID` via `discord.utils.snowflake_time` with no extra API call. Without a guild ID it falls back to the earliest known date.
+- **IDs are strings in JSON.** Discord snowflakes exceed JavaScript's `Number.MAX_SAFE_INTEGER` (2^53 - 1), so a numeric ID would silently lose precision in the browser. IDs are serialised as strings and only converted back server-side.
+- **State-driven re-render with optimistic save.** `members.js` keeps one state object and rebuilds the DOM from it. A drop is applied to state at once, saved in the background, and rolled back (with an error message) if the request fails. Re-rendering also discards the DOM changes SortableJS made itself, so the UI can never drift from the state. Writes to the same Member and year are queued so they reach the server in order.
+- **SortableJS for touch.** Native HTML5 drag-and-drop does not work on touch screens; SortableJS (pinned CDN version, loaded only on this page) handles mouse and touch. Sidebar lists use `pull: "clone"` so Members stay in the sidebar after being placed, and board zones only accept cards from the sidebar or from the same year.
+- **UTC years.** Per-year message counts and year boundaries use UTC, consistent with the project's other daily aggregation.
+
+**Consider:** There is deliberately no authentication and no edit history: anyone who can reach the dashboard can change Year Statuses, and the last write wins with no live sync between open tabs. That is acceptable for a small private server but not for a public deployment. Names and notes are user-controlled text, so the page builds its DOM with `textContent` and never `innerHTML`.
 
 ### Async Database Access
 

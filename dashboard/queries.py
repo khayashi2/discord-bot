@@ -8,11 +8,12 @@ import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
+import discord.utils
 from sqlalchemy import exists, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
-from db.models import Channel, Member, Message
+from db.models import Channel, Member, Message, YearStatus
 
 # Simple keyword sets for sentiment analysis
 POSITIVE_WORDS = frozenset(
@@ -1654,4 +1655,130 @@ async def get_user_brainrot_stats(
         ],
         "repeated_msg_count": repeated_msg_count,
         "total_keyword_hits": total_hits,
+    }
+
+
+def server_start_year(guild_id: int, fallback_dates: list[datetime | None]) -> int:
+    """Return the first year of the Member Timeline (Server Creation Date's year).
+
+    Uses the Discord snowflake of the Server when configured; otherwise the
+    earliest known date; otherwise the current UTC year.
+    """
+    if guild_id:
+        return discord.utils.snowflake_time(guild_id).year
+    known = [d for d in fallback_dates if d is not None]
+    if known:
+        return min(known).astimezone(UTC).year
+    return datetime.now(UTC).year
+
+
+async def get_timeline_start_year(session: AsyncSession, guild_id: int) -> int:
+    """Return the first Member Timeline year, querying dates only if needed."""
+    if guild_id:
+        return server_start_year(guild_id, [])
+    min_join = await session.scalar(
+        select(func.min(Member.joined_at)).where(Member.is_bot.is_(False))
+    )
+    min_msg = await session.scalar(select(func.min(Message.created_at)))
+    return server_start_year(guild_id, [min_join, min_msg])
+
+
+async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
+    """Return everything the Member Timeline page needs as plain data.
+
+    Member IDs are strings because Discord snowflakes exceed JavaScript's
+    Number.MAX_SAFE_INTEGER. Years are UTC calendar years.
+    """
+    first_seen_sq = (
+        select(
+            Message.author_id.label("author_id"),
+            func.min(Message.created_at).label("first_seen"),
+        )
+        .group_by(Message.author_id)
+        .subquery()
+    )
+    member_stmt = (
+        select(
+            Member.id,
+            Member.username,
+            Member.display_name,
+            Member.avatar_url,
+            Member.joined_at,
+            Member.departed_at,
+            first_seen_sq.c.first_seen,
+        )
+        .outerjoin(first_seen_sq, first_seen_sq.c.author_id == Member.id)
+        .where(Member.is_bot.is_(False))
+    )
+    rows = (await session.execute(member_stmt)).all()
+
+    members = []
+    for r in rows:
+        anchor = r.joined_at or r.first_seen
+        members.append(
+            {
+                "id": str(r.id),
+                "display_name": r.display_name or r.username,
+                "username": r.username,
+                "avatar_url": r.avatar_url,
+                "joined_at": r.joined_at.isoformat() if r.joined_at else None,
+                "first_seen": r.first_seen.isoformat() if r.first_seen else None,
+                "departed": r.departed_at is not None,
+                "lurker": r.departed_at is None and r.first_seen is None,
+                "group_year": anchor.astimezone(UTC).year if anchor else None,
+                "group_by_first_seen": r.joined_at is None and r.first_seen is not None,
+                "_anchor": anchor,
+            }
+        )
+    members.sort(
+        key=lambda m: (
+            m["group_year"] is None,
+            m["group_year"] or 0,
+            m["_anchor"].timestamp() if m["_anchor"] else 0,
+            m["display_name"].lower(),
+        )
+    )
+    for m in members:
+        del m["_anchor"]
+
+    start_year = await get_timeline_start_year(session, guild_id)
+
+    # Pin to UTC: EXTRACT on timestamptz otherwise uses the session time zone
+    year_col = func.extract("year", func.timezone("UTC", Message.created_at))
+    count_rows = (
+        await session.execute(
+            select(Message.author_id, year_col.label("yr"), func.count()).group_by(
+                Message.author_id, year_col
+            )
+        )
+    ).all()
+    message_counts: dict[str, dict[str, int]] = {}
+    for author_id, yr, count in count_rows:
+        message_counts.setdefault(str(author_id), {})[str(int(yr))] = count
+
+    status_rows = (
+        await session.execute(
+            select(
+                YearStatus.member_id,
+                YearStatus.year,
+                YearStatus.status,
+                YearStatus.note,
+            )
+        )
+    ).all()
+    statuses = [
+        {
+            "member_id": str(r.member_id),
+            "year": r.year,
+            "status": r.status,
+            "note": r.note,
+        }
+        for r in status_rows
+    ]
+
+    return {
+        "years": list(range(start_year, datetime.now(UTC).year + 1)),
+        "members": members,
+        "statuses": statuses,
+        "message_counts": message_counts,
     }

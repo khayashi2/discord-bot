@@ -1,6 +1,7 @@
 """Tests for the dashboard FastAPI app and analytics queries."""
 
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -18,7 +19,9 @@ from dashboard.queries import (
     _count_brainrot_in_message,
     _extract_ngrams,
     _is_filtered_word,
+    server_start_year,
 )
+from db.models import YEAR_STATUSES
 
 # ---------------------------------------------------------------------------
 # Utility function tests (no DB required)
@@ -828,3 +831,185 @@ def test_settings_brainrot_includes_multi_word():
     words = s.load_brainrot_words()
     assert "no cap" in words
     assert "vibe check" in words
+
+
+# ---------------------------------------------------------------------------
+# Member Timeline
+# ---------------------------------------------------------------------------
+
+
+def test_server_start_year_from_snowflake():
+    """A real Discord snowflake maps to its creation year."""
+    assert server_start_year(175928847299117063, []) == 2016
+
+
+def test_server_start_year_uses_earliest_fallback():
+    """Without a guild ID the earliest known date wins; None values are skipped."""
+    early = datetime(2019, 5, 1, tzinfo=UTC)
+    late = datetime(2022, 1, 1, tzinfo=UTC)
+    assert server_start_year(0, [late, None, early]) == 2019
+
+
+def test_server_start_year_defaults_to_current_year():
+    """With no guild ID and no dates, fall back to the current UTC year."""
+    assert server_start_year(0, [None, None]) == datetime.now(UTC).year
+
+
+def _session_patch(stack, scalar_value=1):
+    """Patch async_session so `session.scalar` returns scalar_value."""
+    factory = stack.enter_context(patch("dashboard.app.async_session"))
+    session = AsyncMock()
+    session.scalar = AsyncMock(return_value=scalar_value)
+    factory.return_value.__aenter__ = AsyncMock(return_value=session)
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    return session
+
+
+@pytest.mark.asyncio
+async def test_members_page_renders_with_data():
+    """GET /members renders the page and embeds the timeline data."""
+    timeline = {
+        "years": [2023, 2024],
+        "members": [],
+        "statuses": [],
+        "message_counts": {},
+    }
+    with ExitStack() as stack:
+        _session_patch(stack)
+        stack.enter_context(
+            patch("dashboard.app.get_member_timeline", AsyncMock(return_value=timeline))
+        )
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/members")
+    assert response.status_code == 200
+    assert "Member Timeline" in response.text
+    assert "data-timeline=" in response.text
+    assert "2023" in response.text
+
+
+@pytest.mark.asyncio
+async def test_members_page_renders_when_query_fails():
+    """GET /members still renders when the timeline query raises."""
+    with ExitStack() as stack:
+        _session_patch(stack)
+        stack.enter_context(
+            patch("dashboard.app.get_member_timeline", AsyncMock(side_effect=Exception))
+        )
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/members")
+    assert response.status_code == 200
+    assert "Member Timeline" in response.text
+
+
+async def _put(path, json, scalar_value=1):
+    """PUT to the API with a mocked session and operations; return (resp, mock)."""
+    with ExitStack() as stack:
+        _session_patch(stack, scalar_value)
+        stack.enter_context(
+            patch("dashboard.app.get_timeline_start_year", AsyncMock(return_value=2020))
+        )
+        mock_set = stack.enter_context(
+            patch("dashboard.app.set_year_status", AsyncMock())
+        )
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.put(path, json=json)
+    return response, mock_set
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_valid():
+    """A valid PUT stores the status and returns the member ID as a string."""
+    big_id = 175928847299117063
+    year = datetime.now(UTC).year
+    response, mock_set = await _put(
+        f"/api/members/{big_id}/years/{year}",
+        {"status": YEAR_STATUSES[0], "note": "  hi  "},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {
+        "member_id": str(big_id),
+        "year": year,
+        "status": "active",
+        "note": "hi",
+    }
+    mock_set.assert_awaited_once()
+    assert mock_set.await_args.args[1:] == (big_id, year, "active", "hi")
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_blank_note_becomes_none():
+    """An empty note is stored as None."""
+    response, _ = await _put(
+        "/api/members/5/years/2024", {"status": "inactive", "note": "   "}
+    )
+    assert response.status_code == 200
+    assert response.json()["note"] is None
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_invalid_status():
+    """An unknown status is rejected with 422."""
+    response, mock_set = await _put("/api/members/5/years/2024", {"status": "bogus"})
+    assert response.status_code == 422
+    mock_set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_note_too_long():
+    """A note over 200 characters is rejected with 422."""
+    response, _ = await _put(
+        "/api/members/5/years/2024", {"status": "active", "note": "x" * 201}
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_year_out_of_range():
+    """Years before the start year or after the current year are rejected."""
+    before, _ = await _put("/api/members/5/years/2019", {"status": "active"})
+    after, _ = await _put(
+        f"/api/members/5/years/{datetime.now(UTC).year + 1}", {"status": "active"}
+    )
+    assert before.status_code == 422
+    assert after.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_put_year_status_unknown_member():
+    """An unknown (or bot) member returns 404."""
+    response, mock_set = await _put(
+        "/api/members/5/years/2024", {"status": "active"}, scalar_value=0
+    )
+    assert response.status_code == 404
+    mock_set.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_year_status_returns_204():
+    """DELETE clears the status and returns 204."""
+    with ExitStack() as stack:
+        _session_patch(stack)
+        mock_clear = stack.enter_context(
+            patch("dashboard.app.clear_year_status", AsyncMock())
+        )
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete("/api/members/5/years/2024")
+    assert response.status_code == 204
+    mock_clear.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_delete_year_status_unknown_member():
+    """DELETE for a member that does not exist returns 404."""
+    with ExitStack() as stack:
+        _session_patch(stack, scalar_value=0)
+        stack.enter_context(patch("dashboard.app.clear_year_status", AsyncMock()))
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete("/api/members/5/years/2024")
+    assert response.status_code == 404
