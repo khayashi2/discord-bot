@@ -14,5 +14,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY . .
 
-# Default command (overridden by docker-compose per service)
+# Default command runs the dashboard (for single-service hosts like Cloud Run);
+# docker-compose overrides it per service
 CMD ["python", "-m", "dashboard.app"]
