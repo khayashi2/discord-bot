@@ -1,7 +1,7 @@
 ---
 name: migration-validator
 description: Validate that SQLAlchemy models and Alembic migrations are in sync. Use after modifying models or creating a migration.
-model: sonnet
+model: haiku
 tools:
   - Read
   - Grep
