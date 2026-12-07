@@ -275,6 +275,17 @@ The brainrot analytics system detects meme vocabulary and copypasta usage across
 - **Copypasta detection** — in the server-wide leaderboard, normalized message content is tracked in a dict; messages appearing 3+ times from 2+ unique users qualify as copypasta. Per-user stats use a simpler "repeated messages" metric (same content sent 2+ times by the user). Both require messages >= 20 chars to avoid flagging common short phrases.
 - **Four views** — landing page gets three `VIZ_REGISTRY` entries (leaderboard as stacked horizontal bar, top terms as vertical bar, trend as line chart); user page gets one `USER_VIZ_REGISTRY` entry (stat cards for keyword hits and repeated messages, plus term badges).
 
+### Member Timeline
+
+The `/members` page lets a person record a Year Status (Active / Inactive / Not Relevant) for each Member in each calendar year, saved through `PUT` / `DELETE /api/members/{id}/years/{year}`. Key choices:
+
+- **Manual judgements, not computed** — `year_statuses` holds one row per `(member_id, year)`; no row means Unplaced, which is deliberately different from Inactive. Message counts and join dates are shown only as hints.
+- **`YearStatusValue` is the single source** — the `Literal` in `db/models.py` drives the model's check constraint, API validation and tests. Migrations keep their own literal copies, since a migration must not change when the model does.
+- **Snowflakes as strings** — Discord IDs exceed JavaScript's `Number.MAX_SAFE_INTEGER`, so they are serialised as strings. Path params are bounded (`MemberIdPath`, `YearPath`) so oversized values get a 422 instead of a `BIGINT` / `INTEGER` overflow (500).
+- **Optimistic save, confirmed-value rollback** — `members.js` applies a change at once, queues writes per cell, and on failure rolls back to the last value the server confirmed (only if no newer change to that cell is pending).
+- **One `messages` scan** — first-seen dates and per-year counts come from a single `GROUP BY author, UTC year` with bots joined out.
+- **No authentication (known trade-off)** — these are the dashboard's only write endpoints; acceptable for a private server, but must be addressed before the cloud deployment.
+
 ## Coding Standards and Best Practices
 
 Use [PEP-0008](https://peps.python.org/pep-0008/) as a reference for coding practice in Python. As for other tech stacks, follow what a professional software engineer would commonly follow for practices and standards as stated on [Geek for Geeks SWE Guidelines](https://www.geeksforgeeks.org/software-engineering/coding-standards-and-guidelines/)
