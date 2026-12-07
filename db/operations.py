@@ -9,12 +9,12 @@ import re
 from collections.abc import Iterable
 
 import discord
-from sqlalchemy import BigInteger, all_, bindparam, func, update
+from sqlalchemy import BigInteger, all_, bindparam, delete, func, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.models import Channel, Member, Message
+from db.models import Channel, Member, Message, YearStatus
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +162,39 @@ async def sync_roster(
     departed_count = len(result.all())
     logger.info("Roster sync: %d synced, %d departed", len(humans), departed_count)
     return len(humans), departed_count
+
+
+async def set_year_status(
+    session: AsyncSession,
+    member_id: int,
+    year: int,
+    status: str,
+    note: str | None,
+) -> None:
+    """Set a Member's Year Status for one year, replacing any existing one.
+
+    Does not commit.
+    """
+    stmt = pg_insert(YearStatus).values(
+        member_id=member_id, year=year, status=status, note=note
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[YearStatus.member_id, YearStatus.year],
+        set_=dict(status=status, note=note, updated_at=func.now()),
+    )
+    await session.execute(stmt)
+
+
+async def clear_year_status(session: AsyncSession, member_id: int, year: int) -> None:
+    """Remove a Member's Year Status for one year (back to Unplaced).
+
+    Does not commit.
+    """
+    await session.execute(
+        delete(YearStatus).where(
+            YearStatus.member_id == member_id, YearStatus.year == year
+        )
+    )
 
 
 async def insert_message(session: AsyncSession, message: discord.Message) -> None:

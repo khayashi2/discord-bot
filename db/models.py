@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -13,6 +14,10 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# Allowed Year Status values; the single source for the DB check constraint,
+# API validation and tests.
+YEAR_STATUSES = ("active", "inactive", "not_relevant")
 
 
 class Base(DeclarativeBase):
@@ -86,3 +91,29 @@ class Message(Base):
 
     channel: Mapped["Channel"] = relationship(back_populates="messages")
     author: Mapped["Member"] = relationship(back_populates="messages")
+
+
+class YearStatus(Base):
+    """A person's judgement of one Member's participation in one calendar year.
+
+    A Member has at most one Year Status per year. A missing row means the
+    Member is Unplaced for that year.
+    """
+
+    __tablename__ = "year_statuses"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active','inactive','not_relevant')",
+            name="ck_year_statuses_status",
+        ),
+    )
+
+    member_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("members.id", ondelete="CASCADE"), primary_key=True
+    )
+    year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    note: Mapped[str | None] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

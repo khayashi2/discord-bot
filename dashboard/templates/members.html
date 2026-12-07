@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+<style>
+    :root {
+        --status-active: #3ecf8e;
+        --status-inactive: #f0a93b;
+        --status-not-relevant: #8b90a8;
+    }
+    .tl-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 1rem;
+        margin-bottom: 1rem;
+        flex-wrap: wrap;
+    }
+    .tl-header h2 { font-size: 1.3rem; }
+    .tl-header p { color: var(--text-secondary); font-size: 0.85rem; }
+    #save-status {
+        font-size: 0.85rem;
+        color: var(--text-secondary);
+        min-height: 1.2em;
+    }
+    #save-status.error { color: var(--accent); font-weight: 600; }
+    .tl-layout {
+        display: grid;
+        grid-template-columns: 300px minmax(0, 1fr);
+        gap: 1.5rem;
+        align-items: start;
+    }
+    .tl-sidebar {
+        background: var(--bg-secondary);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        border-radius: 12px;
+        padding: 1rem;
+    }
+    .tl-controls { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .tl-controls input,
+    .tl-controls select,
+    .note-input {
+        background: var(--bg-card);
+        color: var(--text-primary);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 8px;
+        padding: 0.45rem 0.65rem;
+        font-size: 0.85rem;
+        width: 100%;
+    }
+    .tl-controls input:focus,
+    .tl-controls select:focus,
+    .note-input:focus {
+        outline: none;
+        border-color: var(--accent);
+    }
+    #sidebar-groups { max-height: 70vh; overflow-y: auto; padding-right: 0.25rem; }
+    .group-heading {
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-secondary);
+        margin: 0.75rem 0 0.35rem;
+    }
+    .member-list { list-style: none; min-height: 8px; }
+    .member-card {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        background: var(--bg-card);
+        border-radius: 8px;
+        padding: 0.45rem 0.6rem;
+        margin-bottom: 0.4rem;
+        cursor: grab;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        position: relative;
+    }
+    .member-card:hover { border-color: var(--accent); }
+    .member-card .avatar,
+    .member-card .avatar-fallback {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        flex: none;
+        object-fit: cover;
+    }
+    .avatar-fallback {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg-secondary);
+        color: var(--text-secondary);
+        font-weight: 700;
+        text-transform: uppercase;
+    }
+    .member-main { min-width: 0; flex: 1; }
+    .member-name {
+        font-size: 0.9rem;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .member-sub { font-size: 0.75rem; color: var(--text-secondary); }
+    .tag {
+        display: inline-block;
+        font-size: 0.65rem;
+        font-weight: 700;
+        padding: 0.05rem 0.4rem;
+        border-radius: 999px;
+        margin-left: 0.3rem;
+        vertical-align: middle;
+        background: rgba(255, 255, 255, 0.12);
+        color: var(--text-primary);
+    }
+    .tag-left { background: rgba(233, 69, 96, 0.35); }
+    .tag-lurker { background: rgba(139, 144, 168, 0.35); }
+    .year-markers { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-top: 0.2rem; }
+    .ym {
+        font-size: 0.65rem;
+        font-weight: 700;
+        border-radius: 4px;
+        padding: 0 0.3rem;
+        color: #10131f;
+    }
+    .ym-active { background: var(--status-active); }
+    .ym-inactive { background: var(--status-inactive); }
+    .ym-not_relevant { background: var(--status-not-relevant); }
+    .tl-board {
+        display: flex;
+        gap: 1rem;
+        overflow-x: auto;
+        padding-bottom: 0.75rem;
+    }
+    .year-col {
+        flex: none;
+        width: 250px;
+        background: var(--bg-secondary);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        border-radius: 12px;
+        padding: 0.85rem;
+    }
+    .year-col h3 { font-size: 1rem; margin-bottom: 0.6rem; }
+    .year-col h3 span { color: var(--text-secondary); font-weight: 400; font-size: 0.85rem; }
+    .zone { margin-bottom: 0.75rem; }
+    .zone-label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.78rem;
+        font-weight: 700;
+        margin-bottom: 0.3rem;
+    }
+    .zone-active .zone-label { color: var(--status-active); }
+    .zone-inactive .zone-label { color: var(--status-inactive); }
+    .zone-not_relevant .zone-label { color: var(--status-not-relevant); }
+    .zone-list {
+        list-style: none;
+        min-height: 56px;
+        border: 1px dashed rgba(255, 255, 255, 0.15);
+        border-radius: 8px;
+        padding: 0.35rem;
+    }
+    .zone-active .zone-list { border-color: rgba(62, 207, 142, 0.45); }
+    .zone-inactive .zone-list { border-color: rgba(240, 169, 59, 0.45); }
+    .zone-not_relevant .zone-list { border-color: rgba(139, 144, 168, 0.45); }
+    .zone-list .member-card { cursor: pointer; }
+    .zone-list .member-card.status-active { border-left: 3px solid var(--status-active); }
+    .zone-list .member-card.status-inactive { border-left: 3px solid var(--status-inactive); }
+    .zone-list .member-card.status-not_relevant { border-left: 3px solid var(--status-not-relevant); }
+    .card-remove {
+        background: none;
+        border: none;
+        color: var(--text-secondary);
+        font-size: 1.1rem;
+        cursor: pointer;
+        padding: 0 0.25rem;
+        line-height: 1;
+    }
+    .card-remove:hover { color: var(--accent); }
+    .member-note {
+        font-size: 0.72rem;
+        color: var(--text-secondary);
+        font-style: italic;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .sortable-ghost { opacity: 0.4; }
+    .tl-empty { color: var(--text-secondary); font-size: 0.85rem; padding: 0.5rem 0; }
+    @media (max-width: 800px) {
+        .tl-layout { grid-template-columns: minmax(0, 1fr); }
+        #sidebar-groups { max-height: 45vh; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="tl-header">
+    <div>
+        <h2>Member Timeline</h2>
+        <p>Drag a Member into a year to record whether they were Active, Inactive or Not Relevant that year. Click a placed card to edit its note.</p>
+    </div>
+    <div id="save-status" role="status" aria-live="polite"></div>
+</div>
+<div class="tl-layout">
+    <aside class="tl-sidebar">
+        <div class="tl-controls">
+            <input type="search" id="member-search" placeholder="Search Members" aria-label="Search Members" autocomplete="off">
+            <select id="member-filter" aria-label="Filter Members">
+                <option value="all">All</option>
+                <option value="current">Current</option>
+                <option value="departed">Departed</option>
+                <option value="lurkers">Lurkers</option>
+            </select>
+        </div>
+        <div id="sidebar-groups"></div>
+    </aside>
+    <div class="tl-board" id="board"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<div id="timeline-data" data-timeline='{{ timeline | tojson }}' hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
+<script src="/static/members.js"></script>
+{% endblock %}
