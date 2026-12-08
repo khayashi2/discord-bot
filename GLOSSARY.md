@@ -59,3 +59,20 @@ A Member with no Year Status for a given year. This is not the same as Inactive.
 
 **Status Note**:
 An optional short reason attached to a Year Status, e.g. "left June 2024" or "alt of Alice".
+
+
+### Rankings
+
+**Tier List**:
+A named, shared ranking of Members into Tiers, e.g. "Funniest". There can be many Tier Lists; each is judged independently.
+_Avoid_: Ranking board, leaderboard (leaderboards are computed, Tier Lists are opinions)
+
+**Tier**:
+One of the fixed grades on a Tier List: S (best), A, B, C, D, E, F (worst). A Member is in at most one Tier per Tier List.
+_Avoid_: Rank (that's the order inside a Tier), grade, category
+
+**Rank**:
+A Member's position within a Tier; the leftmost Member ranks highest.
+
+**Unranked**:
+A Member who is in no Tier on a given Tier List.

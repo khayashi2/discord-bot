@@ -20,7 +20,7 @@ from dashboard.queries import (
     _count_brainrot_in_message,
     _extract_ngrams,
     _is_filtered_word,
-    build_timeline_members,
+    build_sidebar_members,
     server_start_year,
 )
 from db.models import YEAR_STATUSES
@@ -933,7 +933,7 @@ def _member_row(member_id, name, joined=None, departed=None):
     )
 
 
-def test_build_timeline_members_groups_and_sorts():
+def test_build_sidebar_members_groups_and_sorts():
     """Members group by Join Date year, else first-seen year, else Unknown."""
     rows = [
         _member_row(1, "zed", joined=datetime(2022, 5, 1, tzinfo=UTC)),
@@ -947,7 +947,7 @@ def test_build_timeline_members_groups_and_sorts():
         ),
     ]
     first_seen = {2: datetime(2022, 1, 1, tzinfo=UTC)}
-    members = build_timeline_members(rows, first_seen)
+    members = build_sidebar_members(rows, first_seen)
 
     assert [m["id"] for m in members] == ["4", "2", "1", "3"]
     by_id = {m["id"]: m for m in members}

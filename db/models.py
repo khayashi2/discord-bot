@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -21,6 +22,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 # a migration must not change when the model does.
 YearStatusValue = Literal["active", "inactive", "not_relevant"]
 YEAR_STATUSES: tuple[str, ...] = get_args(YearStatusValue)
+
+# Tiers of a Tier List, best first: the single source for the model's check
+# constraint, API validation and the page (migration 005 keeps its own copy).
+TierValue = Literal["S", "A", "B", "C", "D", "E", "F"]
+TIERS: tuple[str, ...] = get_args(TierValue)
 
 
 class Base(DeclarativeBase):
@@ -123,3 +129,53 @@ class YearStatus(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class TierList(Base):
+    """A named ranking of Members into Tiers (S best, F worst).
+
+    Names are unique, ignoring case.
+    """
+
+    __tablename__ = "tier_lists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    placements: Mapped[list["TierPlacement"]] = relationship(
+        back_populates="tier_list", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+# Tier List names are unique regardless of case ("Funniest" == "funniest").
+Index("uq_tier_lists_lower_name", func.lower(TierList.name), unique=True)
+
+
+class TierPlacement(Base):
+    """One Member's Tier and rank within that Tier on one Tier List.
+
+    A Member is in at most one Tier per list; no row means Unranked. Within a
+    Tier, a lower ``position`` ranks higher.
+    """
+
+    __tablename__ = "tier_placements"
+    __table_args__ = (
+        CheckConstraint(
+            "tier IN (" + ",".join(f"'{t}'" for t in TIERS) + ")",
+            name="ck_tier_placements_tier",
+        ),
+    )
+
+    tier_list_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("tier_lists.id", ondelete="CASCADE"), primary_key=True
+    )
+    member_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("members.id", ondelete="CASCADE"), primary_key=True
+    )
+    tier: Mapped[str] = mapped_column(String(1), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    tier_list: Mapped["TierList"] = relationship(back_populates="placements")

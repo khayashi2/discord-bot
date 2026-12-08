@@ -35,6 +35,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 - **Catchphrase Lifespans** — automatically detects multi-word phrases (2-4 word n-grams) that spike in usage across multiple users, tracks their lifecycle (rising, peaked, or dead), and shows weekly usage timelines. Available on both the landing page and user stats page via Custom View
 - **Brainrot / Meme Leaderboard** — ranks users by brainrot vocabulary usage (skibidi, rizz, sigma, no cap, etc.) using a configurable word list (`config/brainrot.txt`), plus copypasta detection for repeated messages. Three Custom View visualizations on the landing page (leaderboard, top terms, trend over time) and per-user brainrot stats on the user page
 - **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens
+- **Tier List** — a `/tier-list` page for ranking Members into S, A, B, C, D, E and F tiers, using the same Member sidebar as the Member Timeline. Create as many named Tier Lists as you like ("Funniest", "Best gamer", …), drag Members into a tier, reorder them within it (leftmost ranks highest), move them between tiers, or drag them back to unrank. Saved for everyone, works on touch screens
 
 ## Getting Started
 
@@ -174,11 +175,16 @@ The Docker image runs the dashboard by default and listens on the platform's `PO
 │   │   ├── base.html     # Shared layout (nav, head, scripts)
 │   │   ├── index.html    # Main dashboard page
 │   │   ├── user.html     # Per-user stats page
-│   │   └── members.html  # Member Timeline page
+│   │   ├── members.html  # Member Timeline page
+│   │   ├── tier_list.html        # Tier List page
+│   │   └── _member_sidebar.html  # Member sidebar partial (Timeline & Tier List)
 │   └── static/           # CSS, JS (Chart.js rendering)
 │       ├── dashboard.js  # Main dashboard charts
 │       ├── user.js       # User stats client-side rendering
-│       └── members.js    # Member Timeline board (SortableJS)
+│       ├── members.js    # Member Timeline board (SortableJS)
+│       ├── tier_list.js  # Tier List board (SortableJS)
+│       ├── member-sidebar.js  # Shared sidebar, cards, save status & saver
+│       └── member-board.css   # Shared layout for the drag-and-drop pages
 ├── db/                   # Database layer
 │   ├── models.py         # SQLAlchemy ORM models
 │   ├── database.py       # Async engine & session
@@ -422,6 +428,20 @@ This section documents the "why" behind key decisions — useful context if you'
 - **One pass over `messages`.** Each Member's first-seen date and per-year message counts come from a single `GROUP BY author, year` query (`min(created_at)` per group, then the earliest across years in Python), instead of two separate full-table aggregations. Bots are joined out in SQL so their counts never reach the page.
 
 **Consider:** There is deliberately no authentication and no edit history: anyone who can reach the dashboard can change Year Statuses, and the last write wins with no live sync between open tabs. That is acceptable for a small private server but not for a public deployment. Names and notes are user-controlled text, so the page builds its DOM with `textContent` and never `innerHTML`.
+
+### Tier List
+
+**What:** The `/tier-list` page ranks Members into fixed tiers, S (best) to F (worst), on any number of named Tier Lists. Two tables back it: `tier_lists` (id, name) and `tier_placements`, keyed by `(tier_list_id, member_id)` with a `tier` and a `position` within that tier. The sidebar shows the Members who are Unranked on the selected list.
+
+**Why:**
+- **One Member, one tier per list.** The primary key makes it impossible to store a Member in two tiers of the same list, and a missing row simply means Unranked.
+- **Save the whole list, not one move.** Each drop sends the list's full snapshot (`PUT /api/tier-lists/{id}/placements`) and the server replaces every placement in one transaction. A single move can change two tiers and renumber positions in both, so saving the full list is simpler and can never leave half a move saved. The list row is locked (`SELECT … FOR UPDATE`) during the replace so two saves can't interleave.
+- **Shared sidebar, not a copy.** The Member sidebar (search, filter, Join Date groups, cards), the save indicator and the ordered, rollback-aware saver moved into `member-sidebar.js`, `member-board.css` and `_member_sidebar.html`, and both pages use them. A fix to the sidebar now lands on both pages.
+- **Read the order from the DOM after a drop.** SortableJS has already moved the card when its `onEnd` fires, so the page reads the new order of the affected tiers straight from the DOM and then re-renders from state. That handles drops into a tier, reorders within a tier and moves between tiers with one code path.
+- **Names unique regardless of case.** A unique index on `lower(name)` stops "Funniest" and "funniest" from both existing; the API turns the clash into a 409 with a readable message.
+- **Validated on the server.** Tier names come from one `Literal` (`TierValue`), member IDs must be strings of digits that fit `BIGINT`, a Member can't appear twice, every ID must be a human Member (checked with one `= ANY(array)` parameter), and a list holds at most 5,000 placements, which keeps the single `INSERT` under asyncpg's 32,767-parameter limit.
+
+**Consider:** Like the Member Timeline, there is no authentication and no live sync: the last save wins and another open tab won't update until it reloads. Departed Members can still be ranked (they're tagged "Left"), and bots can't be.
 
 ### Async Database Access
 

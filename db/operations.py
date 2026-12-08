@@ -9,12 +9,12 @@ import re
 from collections.abc import Iterable
 
 import discord
-from sqlalchemy import BigInteger, all_, bindparam, delete, func, update
+from sqlalchemy import BigInteger, all_, any_, bindparam, delete, func, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.models import Channel, Member, Message, YearStatus
+from db.models import Channel, Member, Message, TierList, TierPlacement, YearStatus
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +195,66 @@ async def clear_year_status(session: AsyncSession, member_id: int, year: int) ->
             YearStatus.member_id == member_id, YearStatus.year == year
         )
     )
+
+
+async def create_tier_list(session: AsyncSession, name: str) -> int:
+    """Create an empty Tier List and return its ID.
+
+    Raises IntegrityError if the name is taken (ignoring case). Does not commit.
+    """
+    result = await session.execute(
+        pg_insert(TierList).values(name=name).returning(TierList.id)
+    )
+    return result.scalar_one()
+
+
+async def rename_tier_list(session: AsyncSession, list_id: int, name: str) -> bool:
+    """Rename a Tier List; return False if it does not exist.
+
+    Raises IntegrityError if the name is taken (ignoring case). Does not commit.
+    """
+    result = await session.execute(
+        update(TierList)
+        .where(TierList.id == list_id)
+        .values(name=name)
+        .returning(TierList.id)
+    )
+    return result.first() is not None
+
+
+async def delete_tier_list(session: AsyncSession, list_id: int) -> None:
+    """Delete a Tier List and its placements (idempotent). Does not commit."""
+    await session.execute(delete(TierList).where(TierList.id == list_id))
+
+
+async def count_rankable_members(session: AsyncSession, member_ids: list[int]) -> int:
+    """Count how many of ``member_ids`` are human Members (bots can't be ranked)."""
+    ids = bindparam("member_ids", member_ids, type_=ARRAY(BigInteger))
+    return await session.scalar(
+        select(func.count())
+        .select_from(Member)
+        .where(Member.id == any_(ids), Member.is_bot.is_(False))
+    )
+
+
+async def replace_tier_placements(
+    session: AsyncSession, list_id: int, tiers: dict[str, list[int]]
+) -> None:
+    """Replace every placement on a Tier List with ``tiers``.
+
+    ``tiers`` maps a Tier to its Member IDs, best-ranked first. Members not
+    listed become Unranked. Does not commit.
+    """
+    await session.execute(
+        delete(TierPlacement).where(TierPlacement.tier_list_id == list_id)
+    )
+    rows = [
+        dict(tier_list_id=list_id, member_id=member_id, tier=tier, position=position)
+        for tier, member_ids in tiers.items()
+        for position, member_id in enumerate(member_ids)
+    ]
+    if rows:
+        await session.execute(pg_insert(TierPlacement).values(rows))
 
 
 async def insert_message(session: AsyncSession, message: discord.Message) -> None:

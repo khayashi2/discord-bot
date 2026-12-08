@@ -2,12 +2,16 @@
  * Member Timeline page.
  *
  * State-driven: the server data is parsed once into `state`; render() rebuilds
- * the sidebar and board from it. Changes are applied to state optimistically,
- * saved through the API, and rolled back if the save fails. All DOM is built
- * with createElement/textContent because names and notes are user-controlled.
+ * the sidebar and board from it. Changes are applied to state optimistically
+ * and saved through the shared MemberSidebar saver, which rolls back failures.
+ * All DOM is built with createElement/textContent because names and notes are
+ * user-controlled.
  */
 (function () {
     "use strict";
+
+    var MS = window.MemberSidebar;
+    var el = MS.el;
 
     var STATUSES = [
         { key: "active", label: "Active" },
@@ -47,163 +51,48 @@
         return memberId + "|" + year;
     }
 
-    function el(tag, className, text) {
-        var node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
-
-    function monthYear(iso) {
-        return new Date(iso).toLocaleDateString("en-US", {
-            month: "short",
-            year: "numeric",
-            timeZone: "UTC",
-        });
-    }
-
     function yearCount(memberId, year) {
         var byYear = state.counts[memberId];
         return (byYear && byYear[String(year)]) || 0;
     }
 
-    // ---- Save indicator ------------------------------------------------
-    var pending = 0;
-    var statusTimer = null;
+    // ---- Saving ------------------------------------------------------------
+    var saver = MS.createSaver({
+        initial: state.statuses,
+        status: MS.createSaveStatus(statusEl),
+        send: function (key, value) {
+            var parts = key.split("|");
+            var url = "/api/members/" + parts[0] + "/years/" + parts[1];
+            return MS.fetchJson(
+                url,
+                value
+                    ? {
+                          method: "PUT",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ status: value.status, note: value.note }),
+                      }
+                    : { method: "DELETE" }
+            );
+        },
+        restore: function (key, value) {
+            if (value) state.statuses.set(key, value);
+            else state.statuses.delete(key);
+            render();
+        },
+    });
 
-    function setStatus(text, isError) {
-        clearTimeout(statusTimer);
-        statusEl.textContent = text;
-        statusEl.classList.toggle("error", !!isError);
-        if (isError) {
-            statusTimer = setTimeout(function () {
-                setStatus("", false);
-            }, 6000);
-        }
-    }
-
-    // ---- API -------------------------------------------------------------
-    var queues = new Map(); // key -> promise, keeps writes to one cell in order
-    var latestSeq = new Map(); // key -> sequence number of the newest change
-    var seq = 0;
-    // key -> last value the server confirmed (absent = Unplaced). Rollbacks
-    // restore this, never an optimistic value that may not have been saved.
-    var confirmed = new Map(state.statuses);
-
-    function sendToApi(memberId, year, value) {
-        var url = "/api/members/" + memberId + "/years/" + year;
-        var options = value
-            ? {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ status: value.status, note: value.note }),
-              }
-            : { method: "DELETE" };
-        return fetch(url, options).then(function (resp) {
-            if (!resp.ok) throw new Error("HTTP " + resp.status);
-        });
-    }
-
-    /** Apply `value` (or null to clear) optimistically, save, roll back on failure. */
+    /** Apply `value` (or null to clear) at once, then save it. */
     function applyChange(memberId, year, value) {
         var key = statusKey(memberId, year);
-        var mySeq = ++seq;
-        latestSeq.set(key, mySeq);
         if (value) state.statuses.set(key, value);
         else state.statuses.delete(key);
         render();
-
-        pending += 1;
-        setStatus("Saving…", false);
-        var chain = (queues.get(key) || Promise.resolve()).then(function () {
-            return sendToApi(memberId, year, value);
-        });
-        queues.set(key, chain.catch(function () {}));
-        chain
-            .then(
-                function () {
-                    pending -= 1;
-                    if (value) confirmed.set(key, value);
-                    else confirmed.delete(key);
-                    // Don't let another cell's success hide an undo message.
-                    if (pending === 0 && !statusEl.classList.contains("error")) {
-                        setStatus("Saved", false);
-                    }
-                },
-                function () {
-                    pending -= 1;
-                    // A newer change to this cell is still queued; it decides
-                    // what the cell ends up as, so don't undo underneath it.
-                    if (latestSeq.get(key) !== mySeq) return;
-                    // Writes to one cell run in order, so every earlier one has
-                    // settled and `confirmed` is what the server now holds.
-                    var saved = confirmed.get(key);
-                    if (saved) state.statuses.set(key, saved);
-                    else state.statuses.delete(key);
-                    render();
-                    setStatus("Couldn’t save — change undone", true);
-                }
-            );
+        saver.save(key, value);
     }
 
     // ---- Rendering ---------------------------------------------------------
-    function matchesFilters(m) {
-        var term = searchEl.value.trim().toLowerCase();
-        if (
-            term &&
-            m.display_name.toLowerCase().indexOf(term) === -1 &&
-            m.username.toLowerCase().indexOf(term) === -1
-        ) {
-            return false;
-        }
-        switch (filterEl.value) {
-            case "current":
-                return !m.departed;
-            case "departed":
-                return m.departed;
-            case "lurkers":
-                return m.lurker;
-            default:
-                return true;
-        }
-    }
-
-    function buildAvatar(m) {
-        function fallback() {
-            // Array.from splits by code point, so an emoji stays whole.
-            return el("div", "avatar-fallback", Array.from(m.display_name)[0] || "?");
-        }
-        if (!m.avatar_url) return fallback();
-        var img = el("img", "avatar");
-        img.alt = "";
-        img.loading = "lazy";
-        img.referrerPolicy = "no-referrer";
-        img.src = m.avatar_url;
-        img.addEventListener("error", function () {
-            img.replaceWith(fallback());
-        });
-        return img;
-    }
-
-    function buildSidebarCard(m) {
-        var card = el("li", "member-card");
-        card.dataset.memberId = m.id;
-        card.appendChild(buildAvatar(m));
-
-        var main = el("div", "member-main");
-        var name = el("div", "member-name", m.display_name);
-        if (m.departed) name.appendChild(el("span", "tag tag-left", "Left"));
-        if (m.lurker) name.appendChild(el("span", "tag tag-lurker", "Lurker"));
-        main.appendChild(name);
-
-        if (m.joined_at) {
-            main.appendChild(el("div", "member-sub", "Joined " + monthYear(m.joined_at)));
-        } else if (m.first_seen) {
-            main.appendChild(
-                el("div", "member-sub", "First seen " + monthYear(m.first_seen))
-            );
-        }
-
+    /** Sidebar extra: a marker for each year that has a Year Status. */
+    function yearMarkers(main, m) {
         var markers = el("div", "year-markers");
         state.years.forEach(function (year) {
             var s = state.statuses.get(statusKey(m.id, year));
@@ -213,40 +102,13 @@
             markers.appendChild(marker);
         });
         if (markers.childNodes.length) main.appendChild(markers);
-
-        card.appendChild(main);
-        return card;
-    }
-
-    function groupLabel(year) {
-        return year === null ? "Unknown" : String(year);
     }
 
     function renderSidebar() {
-        sidebarEl.replaceChildren();
-        var groups = [];
-        var byYear = new Map();
-        state.members.forEach(function (m) {
-            if (!matchesFilters(m)) return;
-            var g = byYear.get(m.group_year);
-            if (!g) {
-                g = { year: m.group_year, members: [] };
-                byYear.set(m.group_year, g);
-                groups.push(g);
-            }
-            g.members.push(m);
-        });
-        if (!groups.length) {
-            sidebarEl.appendChild(el("div", "tl-empty", "No Members match."));
-            return;
-        }
-        groups.forEach(function (g) {
-            sidebarEl.appendChild(el("div", "group-heading", groupLabel(g.year)));
-            var list = el("ul", "member-list sidebar-list");
-            g.members.forEach(function (m) {
-                list.appendChild(buildSidebarCard(m));
-            });
-            sidebarEl.appendChild(list);
+        MS.render(sidebarEl, state.members, {
+            search: searchEl,
+            filter: filterEl,
+            decorate: yearMarkers,
         });
     }
 
@@ -294,7 +156,7 @@
         var entry = state.statuses.get(statusKey(m.id, year));
         var card = el("li", "member-card status-" + status);
         card.dataset.memberId = m.id;
-        card.appendChild(buildAvatar(m));
+        card.appendChild(MS.buildAvatar(m));
 
         var main = el("div", "member-main");
         main.appendChild(el("div", "member-name", m.display_name));
@@ -454,13 +316,7 @@
         sidebarEl.scrollTop = sidebarScroll;
     }
 
-    // Debounce typing: each render rebuilds the board and its Sortables.
-    var searchTimer = null;
-    searchEl.addEventListener("input", function () {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(render, 150);
-    });
-    filterEl.addEventListener("change", render);
+    MS.bindControls(searchEl, filterEl, render);
     render();
     // Show the newest years first on load.
     boardEl.scrollLeft = boardEl.scrollWidth;
