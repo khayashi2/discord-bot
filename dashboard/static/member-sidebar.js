@@ -270,7 +270,8 @@ window.MemberSidebar = (function () {
     /**
      * Export PDF: on click, wait for `ready()` (pending saves, so the PDF
      * matches the board), then download the PDF the server renders at
-     * `getUrl()`. Failures are reported through `status`.
+     * `getUrl()`. Failures are reported through `status`. Both are read at
+     * click time: a change made while "Preparing PDF…" shows may miss it.
      */
     function bindPdfDownload(button, status, getUrl, ready) {
         var busy = false;

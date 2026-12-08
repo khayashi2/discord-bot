@@ -507,13 +507,18 @@ async def put_tier_placements(list_id: ListIdPath, body: TierPlacementsBody) -> 
 
 # ---- Export PDF ------------------------------------------------------------------
 
+# Renders are CPU-heavy and the endpoints have no auth: run at most two at once
+# so a burst of requests queues instead of starving the dashboard.
+_PDF_RENDERS = asyncio.Semaphore(2)
+
 
 async def _pdf_download(template: str, context: dict, filename: str) -> Response:
     """Render a ``templates/pdf/`` template and return it as a PDF download."""
     html = templates.env.get_template(template).render(**context)
     try:
         # WeasyPrint is CPU-bound and synchronous: keep it off the event loop.
-        pdf = await asyncio.to_thread(render_pdf, html)
+        async with _PDF_RENDERS:
+            pdf = await asyncio.to_thread(render_pdf, html)
     except PdfUnavailableError:
         logger.exception("PDF export is unavailable (is Pango installed?)")
         raise HTTPException(

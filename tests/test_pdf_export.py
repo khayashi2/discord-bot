@@ -1,5 +1,6 @@
 """Tests for Export PDF: avatar fetching, template context, file names and routes."""
 
+import asyncio
 import base64
 from contextlib import ExitStack
 from datetime import date
@@ -61,6 +62,9 @@ def test_avatar_fetch_url_asks_discord_cdn_for_128px():
         "https://example.com/avatar.png",
         "https://cdn.discordapp.com.evil.example/a.png",
         "https://cdn.discordapp.com:8443/avatars/1/abc.png",
+        "https://cdn.discordapp.com:0/avatars/1/abc.png",  # falsy port
+        "https://x:y@cdn.discordapp.com/a.png",  # userinfo
+        "https://evil.example\\@cdn.discordapp.com/a.png",  # parser differential
         "file:///etc/passwd",
         "https://[not-a-host/a.png",
     ],
@@ -123,6 +127,25 @@ async def test_fetch_avatars_skips_bad_responses(response):
     """Failures fall back to the Member's initial instead of breaking the PDF."""
     transport, _ = _transport(lambda r: response)
     assert await fetch_avatars([AVATAR], transport=transport) == {}
+
+
+@pytest.mark.asyncio
+async def test_fetch_avatars_gives_up_on_slow_downloads():
+    """A whole-download limit, not just per read, so slow drips can't stall."""
+
+    class SlowStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                await asyncio.sleep(0.02)
+                yield b"x"
+
+    transport, _ = _transport(
+        lambda r: httpx.Response(
+            200, stream=SlowStream(), headers={"content-type": "image/png"}
+        )
+    )
+    with patch("dashboard.pdf_export.AVATAR_TOTAL_TIMEOUT", 0.1):
+        assert await fetch_avatars([AVATAR], transport=transport) == {}
 
 
 @pytest.mark.asyncio

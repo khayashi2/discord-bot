@@ -24,7 +24,8 @@ from db.models import TIERS, YEAR_STATUSES
 AVATAR_HOST = "cdn.discordapp.com"
 AVATAR_SIZE = 128  # px; cards show avatars at 28-40pt
 AVATAR_MAX_BYTES = 512 * 1024
-AVATAR_TIMEOUT = 5.0  # seconds, per avatar
+AVATAR_TIMEOUT = 5.0  # seconds, per connect/read
+AVATAR_TOTAL_TIMEOUT = 10.0  # seconds, whole download of one avatar
 AVATAR_CONCURRENCY = 16
 AVATAR_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 
@@ -55,13 +56,20 @@ def avatar_fetch_url(url: str | None) -> str | None:
     database, so this keeps the export from requesting arbitrary hosts), and
     they are asked for at ``AVATAR_SIZE`` instead of the stored 1024px.
     """
-    if not url:
+    if not url or "\\" in url:  # backslashes parse differently per URL parser
         return None
     try:
         parts = urlsplit(url)
+        port = parts.port
     except ValueError:
         return None
-    if parts.scheme != "https" or parts.hostname != AVATAR_HOST or parts.port:
+    if (
+        parts.scheme != "https"
+        or parts.hostname != AVATAR_HOST
+        or port is not None
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return None
     query = [(k, v) for k, v in parse_qsl(parts.query) if k != "size"]
     query.append(("size", str(AVATAR_SIZE)))
@@ -71,19 +79,25 @@ def avatar_fetch_url(url: str | None) -> str | None:
 async def _fetch_avatar(
     client: httpx.AsyncClient, limit: asyncio.Semaphore, url: str
 ) -> str | None:
-    """Download one avatar as a ``data:`` URI; None on any failure."""
+    """Download one avatar as a ``data:`` URI; None on any failure.
+
+    The client timeout applies per connect/read, so a whole-download limit
+    stops a slow-drip response from holding the export up.
+    """
     async with limit:
         try:
-            async with client.stream("GET", url) as resp:
-                ctype = resp.headers.get("content-type", "").split(";")[0].strip()
-                if resp.status_code != 200 or ctype not in AVATAR_TYPES:
-                    return None
-                body = bytearray()
-                async for chunk in resp.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > AVATAR_MAX_BYTES:
+            async with asyncio.timeout(AVATAR_TOTAL_TIMEOUT):
+                async with client.stream("GET", url) as resp:
+                    ctype = resp.headers.get("content-type", "")
+                    ctype = ctype.split(";")[0].strip()
+                    if resp.status_code != 200 or ctype not in AVATAR_TYPES:
                         return None
-        except httpx.HTTPError:
+                    body = bytearray()
+                    async for chunk in resp.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > AVATAR_MAX_BYTES:
+                            return None
+        except (httpx.HTTPError, TimeoutError):
             return None
     return f"data:{ctype};base64,{base64.b64encode(bytes(body)).decode('ascii')}"
 
