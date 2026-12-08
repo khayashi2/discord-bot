@@ -110,7 +110,7 @@
     </div>
     <div class="tl-header-actions no-print">
         <div id="save-status" role="status" aria-live="polite"></div>
-        <button type="button" class="tl-btn" id="export-pdf">Export PDF</button>
+        <button type="button" class="tl-btn" id="export-pdf"{% if timeline.error %} disabled{% endif %}>Export PDF</button>
     </div>
 </div>
 {% if timeline.error %}

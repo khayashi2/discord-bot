@@ -17,6 +17,7 @@
     min-height: 1.2em;
 }
 #save-status.error { color: var(--accent); font-weight: 600; }
+.tl-header-actions #save-status:empty { display: none; }
 .tl-header-actions { display: flex; align-items: center; gap: 0.75rem; }
 .tl-btn {
     background: var(--bg-card);

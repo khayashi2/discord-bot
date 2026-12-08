@@ -259,14 +259,23 @@ window.MemberSidebar = (function () {
     }
 
     /**
+     * Switch lazy avatars under `root` to eager so off-screen ones start
+     * loading; otherwise they can print blank.
+     */
+    function loadEagerly(root) {
+        root.querySelectorAll("img").forEach(function (img) {
+            img.loading = "eager";
+        });
+    }
+
+    /**
      * Resolve once every image under `root` has loaded or failed, or after
-     * `timeoutMs`. Avatars are lazy-loaded, so off-screen ones would otherwise
-     * print blank.
+     * `timeoutMs`.
      */
     function loadImages(root, timeoutMs) {
         var waits = [];
+        loadEagerly(root);
         root.querySelectorAll("img").forEach(function (img) {
-            img.loading = "eager";
             if (img.complete) return;
             waits.push(
                 new Promise(function (resolve) {
@@ -289,7 +298,8 @@ window.MemberSidebar = (function () {
      * what is being exported (e.g. the tier list name, or ""); it goes in the
      * print heading (#print-meta) and, with the page heading and today's
      * date, in document.title, which browsers use as the suggested file name.
-     * Ctrl/Cmd+P gets the same heading through `beforeprint`.
+     * Ctrl/Cmd+P gets the same heading through `beforeprint`, and starts the
+     * avatars loading, but can't wait for them the way the button does.
      */
     function bindPdfExport(button, root, getSubtitle) {
         var metaEl = document.getElementById("print-meta");
@@ -298,6 +308,7 @@ window.MemberSidebar = (function () {
         var busy = false;
 
         function prepare() {
+            loadEagerly(root);
             var subtitle = getSubtitle();
             var today = new Date().toLocaleDateString("en-US", {
                 month: "short",
