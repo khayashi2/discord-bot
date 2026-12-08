@@ -42,6 +42,9 @@
     var nameCancel = document.getElementById("list-name-cancel");
     var status = MS.createSaveStatus(document.getElementById("save-status"));
     var sortables = [];
+    var loadToken = 0; // bumps on every load, so only the newest response applies
+    var dragging = false; // a render mid-drag would destroy the active Sortable
+    var renderQueued = false;
 
     /** A copy of `tiers` with every Tier present. */
     function cloneTiers(tiers) {
@@ -177,10 +180,14 @@
     }
 
     function handleEnd(evt) {
-        if (evt.from === evt.to && evt.oldIndex === evt.newIndex) return;
+        dragging = false;
         var toTier = evt.to.dataset.tier;
         var fromTier = evt.from.dataset.tier;
-        if (!toTier && !fromTier) return;
+        var unchanged = evt.from === evt.to && evt.oldIndex === evt.newIndex;
+        if (unchanged || (!toTier && !fromTier)) {
+            if (renderQueued) render();
+            return;
+        }
         // Sortable has already moved the card, so the DOM holds the new order.
         var next = cloneTiers(state.tiers);
         if (toTier) next[toTier] = memberIdsIn(evt.to);
@@ -204,6 +211,9 @@
             draggable: ".member-card",
             filter: ".card-remove",
             preventOnFilter: false,
+            onStart: function () {
+                dragging = true;
+            },
             onEnd: handleEnd,
         };
         sidebarEl.querySelectorAll(".sidebar-list").forEach(function (list) {
@@ -238,6 +248,11 @@
     }
 
     function render() {
+        if (dragging) {
+            renderQueued = true;
+            return;
+        }
+        renderQueued = false;
         var sidebarScroll = sidebarEl.scrollTop;
         renderSidebar();
         renderBoard();
@@ -267,6 +282,7 @@
         render();
         if (id === null) return;
 
+        var token = ++loadToken;
         // Wait for this list's own pending saves so the load can't be stale.
         saver
             .idle(id)
@@ -274,7 +290,7 @@
                 return MS.fetchJson("/api/tier-lists/" + id);
             })
             .then(function (data) {
-                if (state.currentId !== id) return;
+                if (token !== loadToken) return;
                 var tiers = cloneTiers(data.tiers);
                 // Bots and unknown IDs can't be ranked (the API would reject them).
                 TIERS.forEach(function (tier) {
@@ -287,7 +303,7 @@
                 render();
             })
             .catch(function (err) {
-                if (state.currentId !== id) return;
+                if (token !== loadToken) return;
                 if (err.status === 404) {
                     removeList(id);
                     status.error("That tier list no longer exists.");
@@ -342,6 +358,13 @@
                 }
             })
             .catch(function (err) {
+                if (renaming && err.status === 404) {
+                    // Deleted elsewhere (e.g. another tab): drop it here too.
+                    closeNameForm();
+                    removeList(listId);
+                    status.error("That tier list no longer exists.");
+                    return;
+                }
                 status.error(err.message || "Couldn’t save the name.");
             });
     });

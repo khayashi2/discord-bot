@@ -128,3 +128,4 @@
 @media (max-width: 800px) {
     .tl-layout { grid-template-columns: minmax(0, 1fr); }
     #sidebar-groups { max-height: 45vh; }
+}
