@@ -317,13 +317,14 @@
     }
 
     MS.bindControls(searchEl, filterEl, render);
-    MS.bindPdfDownload(
-        document.getElementById("export-pdf"),
+    MS.bindExportMenu(
+        document.getElementById("export-btn"),
+        document.getElementById("export-options"),
         status,
         function () {
-            return "/members/export.pdf";
+            return "/members/export";
         },
-        // Wait for pending saves so the PDF matches the board.
+        // Wait for pending saves so the export matches the board.
         function () {
             return saver.idleAll();
         }

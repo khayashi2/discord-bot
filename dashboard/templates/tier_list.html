@@ -121,7 +121,7 @@
     </div>
     <div class="tl-header-actions">
         <div id="save-status" role="status" aria-live="polite"></div>
-        <button type="button" class="tl-btn" id="export-pdf" disabled>Export PDF</button>
+        {% with export_disabled=True %}{% include "_export_menu.html" %}{% endwith %}
     </div>
 </div>
 {% if tier_data.error %}

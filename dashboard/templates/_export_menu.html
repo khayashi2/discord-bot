@@ -1,0 +1,9 @@
+{# Export dropdown (PDF or PNG) for the Member drag-and-drop pages; wired up by
+   MemberSidebar.bindExportMenu. Set export_disabled to start it disabled. #}
+<div class="tl-export">
+    <button type="button" class="tl-btn" id="export-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="export-options"{% if export_disabled %} disabled{% endif %}>Export</button>
+    <div class="tl-export-menu" id="export-options" role="menu" aria-labelledby="export-btn" hidden>
+        <button type="button" role="menuitem" tabindex="-1" data-format="pdf">PDF document <span class="tl-export-ext">.pdf</span></button>
+        <button type="button" role="menuitem" tabindex="-1" data-format="png">PNG image <span class="tl-export-ext">.png</span></button>
+    </div>
+</div>

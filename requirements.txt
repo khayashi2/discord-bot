@@ -11,8 +11,11 @@ psycopg2-binary>=2.9,<3.0
 fastapi>=0.109,<1.0
 uvicorn[standard]>=0.27,<1.0
 jinja2>=3.1,<4.0
-# Export PDF: HTML -> PDF (needs Pango; see Dockerfile) and avatar fetching
+# Export PDF/PNG: HTML -> PDF (needs Pango; see Dockerfile), PDF -> PNG and
+# avatar fetching
 weasyprint>=70,<71
+pypdfium2>=5.15,<6
+pillow>=11,<14
 httpx>=0.27,<1.0
 
 # Configuration

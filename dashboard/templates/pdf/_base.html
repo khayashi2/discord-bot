@@ -1,17 +1,26 @@
-{# Base for server-rendered PDF exports (WeasyPrint). Everything is inline:
-   the renderer may not fetch anything but data: URIs. #}
+{# Base for server-rendered PDF and PNG exports (WeasyPrint). Everything is
+   inline: the renderer may not fetch anything but data: URIs.
+   image=True (PNG): one tall page with no footer; the PNG is cropped just below
+   #export-end, so it must stay the last thing in <body>. #}
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>{{ title }}{% if subtitle %} - {{ subtitle }}{% endif %}</title>
 <style>
+{% if image %}
+    /* Letter width, 200in tall (the PDF maximum); cropped after rendering. */
+    @page { size: 8.5in 200in; margin: 0; }
+    html { background: #ffffff; }
+    body { padding: {{ image_padding }}px; }
+{% else %}
     @page {
         size: {% block page_size %}letter portrait{% endblock %};
         margin: 14mm 12mm 16mm;
         @bottom-left { content: "{{ title }}"; font-family: "DejaVu Sans", sans-serif; font-size: 7.5pt; color: #8a8ea3; }
         @bottom-right { content: "Page " counter(page) " of " counter(pages); font-family: "DejaVu Sans", sans-serif; font-size: 7.5pt; color: #8a8ea3; }
     }
+{% endif %}
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
         /* CJK names use Noto Sans CJK; emoji come from the system's font
@@ -54,5 +63,6 @@
     <p class="meta">{% if subtitle %}{{ subtitle }} · {% endif %}{{ exported }}{% block meta_extra %}{% endblock %}</p>
 </header>
 {% block body %}{% endblock %}
+{% if image %}<div id="{{ image_end_anchor }}"></div>{% endif %}
 </body>
 </html>
