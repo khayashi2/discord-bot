@@ -1,8 +1,8 @@
 /**
  * Shared pieces for the Member drag-and-drop pages (Member Timeline, Tier List):
  * the Member sidebar (search, filter, Join Date year groups), Member cards, the
- * save-status indicator, an ordered, rollback-aware saver and the Export PDF
- * download.
+ * save-status indicator, an ordered, rollback-aware saver and the Export
+ * dropdown (PDF or PNG download).
  *
  * All DOM is built with createElement/textContent because names are
  * user-controlled.
@@ -268,29 +268,97 @@ window.MemberSidebar = (function () {
     }
 
     /**
-     * Export PDF: on click, wait for `ready()` (pending saves, so the PDF
-     * matches the board), then download the PDF the server renders at
-     * `getUrl()`. Failures are reported through `status`. Both are read at
-     * click time: a change made while "Preparing PDF…" shows may miss it.
+     * Export dropdown (`_export_menu.html`): picking PDF or PNG waits for
+     * `ready()` (pending saves, so the file matches the board), then downloads
+     * `getBaseUrl() + "." + format` under the server's file name. A null base
+     * URL means there is nothing to export; failures go to `status`. Both are
+     * read at pick time: a change made while "Preparing…" shows may miss it.
      */
-    function bindPdfDownload(button, status, getUrl, ready) {
+    function bindExportMenu(button, menu, status, getBaseUrl, ready) {
+        var items = Array.prototype.slice.call(menu.querySelectorAll("[data-format]"));
         var busy = false;
+
+        function setOpen(open) {
+            menu.hidden = !open;
+            button.setAttribute("aria-expanded", open ? "true" : "false");
+        }
+        function focusItem(index) {
+            items[(index + items.length) % items.length].focus();
+        }
+
         button.addEventListener("click", function () {
-            var url = getUrl();
-            if (busy || !url) return;
+            if (busy) return;
+            if (menu.hidden) {
+                setOpen(true);
+                focusItem(0);
+            } else {
+                setOpen(false);
+            }
+        });
+        button.addEventListener("keydown", function (e) {
+            if (busy || button.disabled) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setOpen(true);
+                focusItem(e.key === "ArrowDown" ? 0 : items.length - 1);
+            }
+        });
+        menu.addEventListener("keydown", function (e) {
+            var i = items.indexOf(document.activeElement);
+            if (e.key === "ArrowDown") {
+                e.preventDefault();
+                focusItem(i + 1);
+            } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                focusItem(i - 1);
+            } else if (e.key === "Home") {
+                e.preventDefault();
+                focusItem(0);
+            } else if (e.key === "End") {
+                e.preventDefault();
+                focusItem(items.length - 1);
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                setOpen(false);
+                button.focus();
+            } else if (e.key === "Tab") {
+                setOpen(false);
+            }
+        });
+        // Close on a click anywhere else, or when focus leaves the menu.
+        document.addEventListener("click", function (e) {
+            if (!button.contains(e.target) && !menu.contains(e.target)) setOpen(false);
+        });
+        menu.addEventListener("focusout", function (e) {
+            if (e.relatedTarget && !menu.contains(e.relatedTarget) && e.relatedTarget !== button) {
+                setOpen(false);
+            }
+        });
+        items.forEach(function (item) {
+            item.addEventListener("click", function () {
+                setOpen(false);
+                button.focus();
+                download(item.getAttribute("data-format"));
+            });
+        });
+
+        function download(format) {
+            var base = getBaseUrl();
+            if (busy || !base) return;
             busy = true;
+            var kind = format.toUpperCase();
             var label = button.textContent;
-            button.textContent = "Preparing PDF…";
+            button.textContent = "Preparing " + kind + "…";
             button.setAttribute("aria-busy", "true");
             Promise.resolve(ready())
                 .then(function () {
-                    return fetch(url);
+                    return fetch(base + "." + format);
                 })
                 .then(function (resp) {
                     if (!resp.ok) throw new Error("HTTP " + resp.status);
                     var name =
                         dispositionFilename(resp.headers.get("Content-Disposition")) ||
-                        "export.pdf";
+                        "export." + format;
                     return resp.blob().then(function (blob) {
                         var link = el("a");
                         link.href = URL.createObjectURL(blob);
@@ -304,14 +372,14 @@ window.MemberSidebar = (function () {
                     });
                 })
                 .catch(function () {
-                    status.error("Couldn’t export the PDF.");
+                    status.error("Couldn’t export the " + kind + ".");
                 })
                 .finally(function () {
                     busy = false;
                     button.textContent = label;
                     button.removeAttribute("aria-busy");
                 });
-        });
+        }
     }
 
     /** fetch() that resolves to parsed JSON (or null) and rejects on HTTP errors. */
@@ -344,6 +412,6 @@ window.MemberSidebar = (function () {
         createSaveStatus: createSaveStatus,
         createSaver: createSaver,
         fetchJson: fetchJson,
-        bindPdfDownload: bindPdfDownload,
+        bindExportMenu: bindExportMenu,
     };
 })();

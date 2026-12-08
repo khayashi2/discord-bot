@@ -25,12 +25,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from dashboard.pdf_export import (
-    PdfUnavailableError,
+    EXPORT_MEDIA_TYPES,
+    IMAGE_END_ANCHOR,
+    IMAGE_PADDING_PX,
+    ExportFormat,
+    ExportUnavailableError,
     content_disposition,
     export_date,
     export_filename,
     fetch_avatars,
     render_pdf,
+    render_png,
     tier_list_avatar_urls,
     tier_list_pdf_context,
     timeline_avatar_urls,
@@ -505,28 +510,37 @@ async def put_tier_placements(list_id: ListIdPath, body: TierPlacementsBody) -> 
     }
 
 
-# ---- Export PDF ------------------------------------------------------------------
+# ---- Export PDF / PNG ------------------------------------------------------------
 
 # Renders are CPU-heavy and the endpoints have no auth: run at most two at once
 # so a burst of requests queues instead of starving the dashboard.
-_PDF_RENDERS = asyncio.Semaphore(2)
+_EXPORT_RENDERS = asyncio.Semaphore(2)
 
 
-async def _pdf_download(template: str, context: dict, filename: str) -> Response:
-    """Render a ``templates/pdf/`` template and return it as a PDF download."""
+async def _export_download(
+    template: str, context: dict, fmt: ExportFormat, filename: str
+) -> Response:
+    """Render a ``templates/pdf/`` template and return it as a PDF or PNG."""
+    if fmt == "png":
+        context = context | {
+            "image": True,
+            "image_padding": IMAGE_PADDING_PX,
+            "image_end_anchor": IMAGE_END_ANCHOR,
+        }
     html = templates.env.get_template(template).render(**context)
+    render = render_png if fmt == "png" else render_pdf
     try:
-        # WeasyPrint is CPU-bound and synchronous: keep it off the event loop.
-        async with _PDF_RENDERS:
-            pdf = await asyncio.to_thread(render_pdf, html)
-    except PdfUnavailableError:
-        logger.exception("PDF export is unavailable (is Pango installed?)")
+        # Rendering is CPU-bound and synchronous: keep it off the event loop.
+        async with _EXPORT_RENDERS:
+            body = await asyncio.to_thread(render, html)
+    except ExportUnavailableError:
+        logger.exception("Export is unavailable (are Pango and pypdfium2 installed?)")
         raise HTTPException(
-            status_code=503, detail="PDF export isn’t available on this server"
+            status_code=503, detail="Export isn’t available on this server"
         ) from None
     return Response(
-        content=pdf,
-        media_type="application/pdf",
+        content=body,
+        media_type=EXPORT_MEDIA_TYPES[fmt],
         headers={
             "Content-Disposition": content_disposition(filename),
             "Cache-Control": "no-store",
@@ -534,23 +548,24 @@ async def _pdf_download(template: str, context: dict, filename: str) -> Response
     )
 
 
-@app.get("/members/export.pdf")
-async def export_member_timeline_pdf() -> Response:
-    """Download the Member Timeline (years with a Year Status) as a PDF."""
+@app.get("/members/export.{fmt}")
+async def export_member_timeline(fmt: ExportFormat) -> Response:
+    """Download the Member Timeline (years with a Year Status) as a PDF or PNG."""
     async with async_session() as session:
         timeline = await get_member_timeline(session, settings.DISCORD_GUILD_ID)
     avatars = await fetch_avatars(timeline_avatar_urls(timeline))
     day = export_date()
-    return await _pdf_download(
+    return await _export_download(
         "pdf/member_timeline.html",
         timeline_pdf_context(timeline, avatars, day),
-        export_filename("Member Timeline", day.isoformat()),
+        fmt,
+        export_filename("Member Timeline", day.isoformat(), ext=fmt),
     )
 
 
-@app.get("/tier-list/{list_id}/export.pdf")
-async def export_tier_list_pdf(list_id: ListIdPath) -> Response:
-    """Download one Tier List as a PDF."""
+@app.get("/tier-list/{list_id}/export.{fmt}")
+async def export_tier_list(list_id: ListIdPath, fmt: ExportFormat) -> Response:
+    """Download one Tier List as a PDF or PNG."""
     async with async_session() as session:
         tier_list = await get_tier_list(session, list_id)
         if tier_list is None:
@@ -558,10 +573,11 @@ async def export_tier_list_pdf(list_id: ListIdPath) -> Response:
         members = await get_sidebar_members(session)
     avatars = await fetch_avatars(tier_list_avatar_urls(tier_list, members))
     day = export_date()
-    return await _pdf_download(
+    return await _export_download(
         "pdf/tier_list.html",
         tier_list_pdf_context(tier_list, members, avatars, day),
-        export_filename("Tier List", tier_list["name"], day.isoformat()),
+        fmt,
+        export_filename("Tier List", tier_list["name"], day.isoformat(), ext=fmt),
     )
 
 

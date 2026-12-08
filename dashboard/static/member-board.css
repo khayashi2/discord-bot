@@ -17,7 +17,7 @@
 }
 #save-status.error { color: var(--accent); font-weight: 600; }
 .tl-header-actions #save-status:empty { display: none; }
-.tl-header-actions { display: flex; align-items: center; gap: 0.75rem; }
+.tl-header-actions { display: flex; align-items: center; gap: 0.75rem; margin-left: auto; }
 .tl-btn {
     background: var(--bg-card);
     color: var(--text-primary);
@@ -30,6 +30,40 @@
 .tl-btn:hover:not(:disabled) { border-color: var(--accent); }
 .tl-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .tl-btn-primary { background: var(--accent); border-color: var(--accent); }
+/* Export dropdown (_export_menu.html): PDF or PNG. */
+.tl-export { position: relative; }
+.tl-export > .tl-btn::after { content: " ▾"; font-size: 0.75em; }
+.tl-export-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 30;
+    min-width: 11rem;
+    padding: 0.3rem;
+    background: var(--bg-secondary);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.tl-export-menu[hidden] { display: none; }
+.tl-export-menu button {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    width: 100%;
+    padding: 0.45rem 0.6rem;
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.85rem;
+    text-align: left;
+    cursor: pointer;
+}
+.tl-export-menu button:hover,
+.tl-export-menu button:focus-visible { background: var(--bg-card); outline: none; }
+.tl-export-ext { color: var(--text-secondary); }
 .tl-error {
     background: rgba(233, 69, 96, 0.15);
     border: 1px solid var(--accent);

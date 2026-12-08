@@ -126,7 +126,11 @@ async def test_tier_list_page_renders():
     assert "data-tiers=" in response.text
     assert "Funniest" in response.text
     assert "Couldn’t load Tier List data" not in response.text
-    assert 'id="export-pdf"' in response.text
+    assert 'id="export-btn"' in response.text
+    # The Tier List page starts with Export disabled; JS enables it.
+    assert 'aria-controls="export-options" disabled>' in response.text
+    assert 'data-format="pdf"' in response.text
+    assert 'data-format="png"' in response.text
 
 
 @pytest.mark.asyncio

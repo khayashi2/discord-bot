@@ -40,7 +40,7 @@
     var nameInput = document.getElementById("list-name");
     var nameSubmit = document.getElementById("list-name-submit");
     var nameCancel = document.getElementById("list-name-cancel");
-    var exportBtn = document.getElementById("export-pdf");
+    var exportBtn = document.getElementById("export-btn");
     var status = MS.createSaveStatus(document.getElementById("save-status"));
     var sortables = [];
     var loadToken = 0; // bumps on every load, so only the newest response applies
@@ -402,15 +402,16 @@
     });
 
     MS.bindControls(searchEl, filterEl, render);
-    MS.bindPdfDownload(
+    MS.bindExportMenu(
         exportBtn,
+        document.getElementById("export-options"),
         status,
         function () {
             return state.currentId === null
                 ? null
-                : "/tier-list/" + state.currentId + "/export.pdf";
+                : "/tier-list/" + state.currentId + "/export";
         },
-        // Wait for this list's pending saves so the PDF matches the board.
+        // Wait for this list's pending saves so the export matches the board.
         function () {
             return state.currentId === null ? null : saver.idle(state.currentId);
         }
