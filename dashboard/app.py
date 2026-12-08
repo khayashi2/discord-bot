@@ -1,6 +1,7 @@
 """FastAPI dashboard entry point."""
 
 import asyncio
+import contextlib
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -512,9 +513,52 @@ async def put_tier_placements(list_id: ListIdPath, body: TierPlacementsBody) -> 
 
 # ---- Export PDF / PNG ------------------------------------------------------------
 
-# Renders are CPU-heavy and the endpoints have no auth: run at most two at once
-# so a burst of requests queues instead of starving the dashboard.
-_EXPORT_RENDERS = asyncio.Semaphore(2)
+
+class _ExportLimiter:
+    """Bound the work unauthenticated export requests can start.
+
+    ``request()`` admits at most ``max_requests`` exports at once (DB queries,
+    avatar downloads, rendering); the rest get 503 straight away instead of
+    queueing without limit. ``run()`` renders at most ``max_renders`` at once,
+    and a render keeps its slot until its thread finishes, even if the client
+    disconnects (a cancelled ``to_thread`` doesn't stop the thread).
+    """
+
+    def __init__(self, max_renders: int, max_requests: int) -> None:
+        self._renders = asyncio.Semaphore(max_renders)
+        self._max_requests = max_requests
+        self.in_flight = 0
+
+    @contextlib.contextmanager
+    def request(self):
+        if self.in_flight >= self._max_requests:
+            raise HTTPException(
+                status_code=503,
+                detail="Too many exports at once. Try again in a moment.",
+                headers={"Retry-After": "5"},
+            )
+        self.in_flight += 1
+        try:
+            yield
+        finally:
+            self.in_flight -= 1
+
+    async def run(self, func, *args):
+        """Run blocking ``func(*args)`` in a worker thread, in a render slot."""
+        await self._renders.acquire()
+        task = asyncio.ensure_future(asyncio.to_thread(func, *args))
+        task.add_done_callback(self._finished)
+        # shield: cancelling the request must not free the slot early.
+        return await asyncio.shield(task)
+
+    def _finished(self, task: asyncio.Task) -> None:
+        self._renders.release()
+        if not task.cancelled():
+            task.exception()  # mark it retrieved: the request may be gone
+
+
+# Renders are CPU-heavy (a PNG also rasterises) and the endpoints have no auth.
+_EXPORTS = _ExportLimiter(max_renders=2, max_requests=6)
 
 
 async def _export_download(
@@ -531,8 +575,7 @@ async def _export_download(
     render = render_png if fmt == "png" else render_pdf
     try:
         # Rendering is CPU-bound and synchronous: keep it off the event loop.
-        async with _EXPORT_RENDERS:
-            body = await asyncio.to_thread(render, html)
+        body = await _EXPORTS.run(render, html)
     except ExportUnavailableError:
         logger.exception("Export is unavailable (are Pango and pypdfium2 installed?)")
         raise HTTPException(
@@ -551,34 +594,36 @@ async def _export_download(
 @app.get("/members/export.{fmt}")
 async def export_member_timeline(fmt: ExportFormat) -> Response:
     """Download the Member Timeline (years with a Year Status) as a PDF or PNG."""
-    async with async_session() as session:
-        timeline = await get_member_timeline(session, settings.DISCORD_GUILD_ID)
-    avatars = await fetch_avatars(timeline_avatar_urls(timeline))
-    day = export_date()
-    return await _export_download(
-        "pdf/member_timeline.html",
-        timeline_pdf_context(timeline, avatars, day),
-        fmt,
-        export_filename("Member Timeline", day.isoformat(), ext=fmt),
-    )
+    with _EXPORTS.request():
+        async with async_session() as session:
+            timeline = await get_member_timeline(session, settings.DISCORD_GUILD_ID)
+        avatars = await fetch_avatars(timeline_avatar_urls(timeline))
+        day = export_date()
+        return await _export_download(
+            "pdf/member_timeline.html",
+            timeline_pdf_context(timeline, avatars, day),
+            fmt,
+            export_filename("Member Timeline", day.isoformat(), ext=fmt),
+        )
 
 
 @app.get("/tier-list/{list_id}/export.{fmt}")
 async def export_tier_list(list_id: ListIdPath, fmt: ExportFormat) -> Response:
     """Download one Tier List as a PDF or PNG."""
-    async with async_session() as session:
-        tier_list = await get_tier_list(session, list_id)
-        if tier_list is None:
-            raise HTTPException(status_code=404, detail="Tier list not found")
-        members = await get_sidebar_members(session)
-    avatars = await fetch_avatars(tier_list_avatar_urls(tier_list, members))
-    day = export_date()
-    return await _export_download(
-        "pdf/tier_list.html",
-        tier_list_pdf_context(tier_list, members, avatars, day),
-        fmt,
-        export_filename("Tier List", tier_list["name"], day.isoformat(), ext=fmt),
-    )
+    with _EXPORTS.request():
+        async with async_session() as session:
+            tier_list = await get_tier_list(session, list_id)
+            if tier_list is None:
+                raise HTTPException(status_code=404, detail="Tier list not found")
+            members = await get_sidebar_members(session)
+        avatars = await fetch_avatars(tier_list_avatar_urls(tier_list, members))
+        day = export_date()
+        return await _export_download(
+            "pdf/tier_list.html",
+            tier_list_pdf_context(tier_list, members, avatars, day),
+            fmt,
+            export_filename("Tier List", tier_list["name"], day.isoformat(), ext=fmt),
+        )
 
 
 @app.get("/health")

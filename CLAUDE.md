@@ -10,7 +10,7 @@ A Discord bot that tracks server activity and displays fun analytics (top words,
 - discord.py v2
 - PostgreSQL 16 (via Docker)
 - FastAPI + Jinja2 + Chart.js + wordcloud2.js + Tom Select (dashboard)
-- WeasyPrint (Export PDF; needs Pango + Noto fonts, installed in the Dockerfile)
+- WeasyPrint + pypdfium2 (Export PDF/PNG; WeasyPrint needs Pango + Noto fonts, installed in the Dockerfile)
 - SQLAlchemy 2.0 + Alembic (ORM & migrations)
 - Docker & Docker Compose
 - GitHub Actions (CI/CD)
@@ -293,17 +293,18 @@ The `/tier-list` page ranks Members into fixed Tiers (S best … F worst) on any
 
 - **Tables** — `tier_lists` (unique index on `lower(name)`) and `tier_placements` keyed by `(tier_list_id, member_id)` with `tier` + `position`; no row = Unranked. `TierValue` (`Literal`) in `db/models.py` is the single source for tiers.
 - **Snapshot saves** — every drop sends the whole list to `PUT /api/tier-lists/{id}/placements`, which locks the list row (`FOR UPDATE`), validates IDs (strings, `BIGINT` range, no duplicates, human Members via one `= ANY(array)` bind, max 5,000 so one `INSERT` stays under asyncpg's parameter limit) and replaces all placements in one transaction.
-- **Shared Member sidebar** — `member-sidebar.js` (sidebar, cards, save status, ordered rollback saver, Export PDF button), `member-board.css` and `_member_sidebar.html` are used by both the Member Timeline and the Tier List; change them once, test both pages.
+- **Shared Member sidebar** — `member-sidebar.js` (sidebar, cards, save status, ordered rollback saver, Export dropdown), `member-board.css` and `_member_sidebar.html` are used by both the Member Timeline and the Tier List; change them once, test both pages.
 - **DOM order after a drop** — SortableJS has already moved the card when `onEnd` fires, so the page reads the new tier order from the DOM, then re-renders from state; re-renders mid-drag are deferred, and loads use a token so a stale response can't overwrite newer state.
 
-### Export PDF
+### Export PDF / PNG
 
-`GET /members/export.pdf` and `GET /tier-list/{id}/export.pdf` return a PDF download, built in `dashboard/pdf_export.py` from the print-only templates in `templates/pdf/`. Key choices:
+`GET /members/export.{pdf|png}` and `GET /tier-list/{id}/export.{pdf|png}` return a download, built in `dashboard/pdf_export.py` from the print-only templates in `templates/pdf/`. Key choices:
 
 - **WeasyPrint, server-side** — real, selectable text and a direct download; HTML/CSS layout, so it's testable. Simpler PDF libraries (ReportLab, jsPDF) only have Latin fonts, and Member names include emoji and CJK. Needs Pango: the Dockerfile installs it with Noto CJK + Noto Color Emoji; without it `render_pdf` raises `PdfUnavailableError` → 503, and the real-render test is skipped.
 - **Don't name "Noto Color Emoji" in `font-family`** — it contains 0-9 (keycaps), so Pango draws every digit with it. Emoji still come through fontconfig fallback.
 - **No fetching by the renderer** — `fetch_avatars` downloads avatars first (parallel, HTTPS `cdn.discordapp.com` only, image types, ≤ 512 KB, `size=128`) and embeds them as `data:` URIs; WeasyPrint's `URLFetcher` only allows `data:`. Keeps DB-sourced URLs from turning into server-side requests to arbitrary hosts.
 - **Matches the board** — the button waits for pending saves (`saver.idle` / `saver.idleAll`) before downloading; rendering runs in `asyncio.to_thread` to keep the event loop free.
+- **PNG = same template, rasterised** — WeasyPrint has no PNG output, so `image=True` lays the template out on one 8.5in × 200in page (the PDF maximum) with no footer. `render_png` reads where the `#export-end` marker sits (in CSS px; pdfium crops in points, 0.75 pt per px), and `rasterize_pdf` (pypdfium2 + Pillow) renders at 2×, crops just below it, and stacks pages if the content is taller. pdfium isn't thread-safe, so keep `_PDFIUM_LOCK`; images over the pixel cap are scaled down.
 - **File names** — `export_filename` strips unsafe characters; `content_disposition` sends an ASCII `filename` plus UTF-8 `filename*` (RFC 6266). Export date is US/Pacific (`tzdata` in requirements: slim images have no tz database).
 
 ## Coding Standards and Best Practices

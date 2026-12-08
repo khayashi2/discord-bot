@@ -322,9 +322,16 @@ window.MemberSidebar = (function () {
                 setOpen(false);
                 button.focus();
             } else if (e.key === "Tab") {
+                // Leave from the button: Tab goes to what follows it,
+                // Shift+Tab to what precedes it (the menu-button pattern).
+                button.focus();
                 setOpen(false);
             }
         });
+        // Close if the page disables the button (e.g. its Tier List is gone).
+        new MutationObserver(function () {
+            if (button.disabled) setOpen(false);
+        }).observe(button, { attributes: true, attributeFilter: ["disabled"] });
         // Close on a click anywhere else, or when focus leaves the menu.
         document.addEventListener("click", function (e) {
             if (!button.contains(e.target) && !menu.contains(e.target)) setOpen(false);

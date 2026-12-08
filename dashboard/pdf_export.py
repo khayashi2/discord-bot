@@ -15,6 +15,7 @@ functions raise ``ExportUnavailableError`` and the route answers 503.
 import asyncio
 import base64
 import io
+import logging
 import math
 import re
 import threading
@@ -27,6 +28,8 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from db.models import TIERS, YEAR_STATUSES
+
+logger = logging.getLogger(__name__)
 
 AVATAR_HOST = "cdn.discordapp.com"
 AVATAR_SIZE = 128  # px; cards show avatars at 28-40pt
@@ -47,7 +50,7 @@ EXPORT_MEDIA_TYPES: dict[str, str] = {"pdf": "application/pdf", "png": "image/pn
 IMAGE_PADDING_PX = 32
 IMAGE_END_ANCHOR = "export-end"
 IMAGE_SCALE = 2.0  # image pixels per CSS pixel (sharp on high-DPI screens)
-IMAGE_MAX_PIXELS = 40_000_000  # ~160 MB as RGBA; past this the scale shrinks
+IMAGE_MAX_PIXELS = 25_000_000  # ~75 MB as RGB; past this the scale shrinks
 _PT_PER_PX = 0.75  # PDF points per CSS pixel
 
 # pdfium is not thread-safe, and renders run in worker threads.
@@ -312,19 +315,27 @@ def render_png(html: str) -> bytes:
     """
     document = _weasyprint_document(html)
     end = document.pages[-1].anchors.get(IMAGE_END_ANCHOR)
-    # Content height on the last page, in CSS px (None: keep the whole page).
-    last_height = end[1] + IMAGE_PADDING_PX if end else None
-    return rasterize_pdf(document.write_pdf(), last_height)
+    if end is None:
+        # A template bug (no #export-end): don't return a 200in blank image.
+        logger.warning(
+            "PNG export has no #%s marker; trimming instead", IMAGE_END_ANCHOR
+        )
+        return rasterize_pdf(document.write_pdf(), trim=True)
+    # Content height on the last page, in CSS px.
+    return rasterize_pdf(document.write_pdf(), end[1] + IMAGE_PADDING_PX)
 
 
-def rasterize_pdf(pdf: bytes, last_page_height_px: float | None = None) -> bytes:
+def rasterize_pdf(
+    pdf: bytes, last_page_height_px: float | None = None, *, trim: bool = False
+) -> bytes:
     """Stack the pages of ``pdf`` into one PNG, top to bottom.
 
     The last page is cut off ``last_page_height_px`` (CSS px) from its top, so
-    a tall single page ends where its content does.
+    a tall single page ends where its content does. ``trim`` instead cuts the
+    blank (white) space below the last non-white pixel.
     """
     try:
-        import PIL  # noqa: F401  (used by bitmap.to_pil and _stack)
+        import PIL  # noqa: F401  (bitmap.to_pil, _stack and _trim_bottom need it)
         import pypdfium2 as pdfium
     except ImportError as exc:
         raise ExportUnavailableError(str(exc)) from exc
@@ -347,29 +358,50 @@ def rasterize_pdf(pdf: bytes, last_page_height_px: float | None = None) -> bytes
                 page = doc[i]
                 try:
                     bitmap = page.render(scale=scale, crop=(0, crop, 0, 0))
-                    parts.append(bitmap.to_pil().convert("RGB"))
+                    try:
+                        # convert() copies, so the pdfium buffer can go at once.
+                        parts.append(bitmap.to_pil().convert("RGB"))
+                    finally:
+                        bitmap.close()
                 finally:
                     page.close()
         finally:
             doc.close()
 
-    if len(parts) == 1:  # the usual case: no second copy to stitch into
-        image = parts[0]
-    else:
-        image = _stack(parts)
+    image = parts[0] if len(parts) == 1 else _stack(parts)
+    del parts  # _stack drained it; drop the last reference before encoding
+    if trim:
+        image = _trim_bottom(image, round(IMAGE_PADDING_PX * scale * _PT_PER_PX))
     out = io.BytesIO()
     image.save(out, format="PNG")
     return out.getvalue()
 
 
-def _stack(parts):
-    """Paste images top to bottom onto one white image."""
+def _stack(parts: list):
+    """Paste images top to bottom onto one white image, emptying ``parts``.
+
+    Each part is released once pasted, so the peak is about one full image
+    plus one page rather than two full images.
+    """
     from PIL import Image
 
     width = max(p.width for p in parts)
     image = Image.new("RGB", (width, sum(p.height for p in parts)), "white")
     top = 0
-    for part in parts:
+    while parts:
+        part = parts.pop(0)
         image.paste(part, (0, top))
         top += part.height
     return image
+
+
+def _trim_bottom(image, padding: int):
+    """Crop white space below the content, keeping ``padding`` pixels of it."""
+    from PIL import ImageOps
+
+    # Invert so white is 0, then ignore near-white noise (anti-aliasing).
+    ink = ImageOps.invert(image.convert("L")).point(lambda v: 255 if v > 16 else 0)
+    box = ink.getbbox()
+    if box is None:
+        return image
+    return image.crop((0, 0, image.width, min(image.height, box[3] + padding)))
