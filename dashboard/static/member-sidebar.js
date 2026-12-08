@@ -1,7 +1,8 @@
 /**
  * Shared pieces for the Member drag-and-drop pages (Member Timeline, Tier List):
  * the Member sidebar (search, filter, Join Date year groups), Member cards, the
- * save-status indicator and an ordered, rollback-aware saver.
+ * save-status indicator, an ordered, rollback-aware saver and the Export PDF
+ * download.
  *
  * All DOM is built with createElement/textContent because names are
  * user-controlled.
@@ -24,6 +25,20 @@ window.MemberSidebar = (function () {
         });
     }
 
+    /**
+     * Discord avatar URLs are stored at size=1024, but cards show them at
+     * 32-48px: ask the CDN for 128px, which is still sharp on 2x screens.
+     */
+    function avatarSrc(url) {
+        try {
+            var u = new URL(url);
+            if (u.hostname === "cdn.discordapp.com") u.searchParams.set("size", "128");
+            return u.toString();
+        } catch (e) {
+            return url;
+        }
+    }
+
     function buildAvatar(m) {
         function fallback() {
             // Array.from splits by code point, so an emoji stays whole.
@@ -34,7 +49,7 @@ window.MemberSidebar = (function () {
         img.alt = "";
         img.loading = "lazy";
         img.referrerPolicy = "no-referrer";
-        img.src = m.avatar_url;
+        img.src = avatarSrc(m.avatar_url);
         img.addEventListener("error", function () {
             img.replaceWith(fallback());
         });
@@ -230,7 +245,73 @@ window.MemberSidebar = (function () {
             idle: function (key) {
                 return queues.get(key) || Promise.resolve();
             },
+            /** Promise that settles once every queued write (any key) has. */
+            idleAll: function () {
+                return Promise.all(Array.from(queues.values()));
+            },
         };
+    }
+
+    /** The file name from a Content-Disposition header (filename* first). */
+    function dispositionFilename(header) {
+        if (!header) return null;
+        var star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+        if (star) {
+            try {
+                return decodeURIComponent(star[1]);
+            } catch (e) {
+                // Malformed encoding: fall back to the plain filename.
+            }
+        }
+        var plain = /filename="([^"]*)"/i.exec(header);
+        return plain ? plain[1] : null;
+    }
+
+    /**
+     * Export PDF: on click, wait for `ready()` (pending saves, so the PDF
+     * matches the board), then download the PDF the server renders at
+     * `getUrl()`. Failures are reported through `status`. Both are read at
+     * click time: a change made while "Preparing PDF…" shows may miss it.
+     */
+    function bindPdfDownload(button, status, getUrl, ready) {
+        var busy = false;
+        button.addEventListener("click", function () {
+            var url = getUrl();
+            if (busy || !url) return;
+            busy = true;
+            var label = button.textContent;
+            button.textContent = "Preparing PDF…";
+            button.setAttribute("aria-busy", "true");
+            Promise.resolve(ready())
+                .then(function () {
+                    return fetch(url);
+                })
+                .then(function (resp) {
+                    if (!resp.ok) throw new Error("HTTP " + resp.status);
+                    var name =
+                        dispositionFilename(resp.headers.get("Content-Disposition")) ||
+                        "export.pdf";
+                    return resp.blob().then(function (blob) {
+                        var link = el("a");
+                        link.href = URL.createObjectURL(blob);
+                        link.download = name;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(function () {
+                            URL.revokeObjectURL(link.href);
+                        }, 10000);
+                    });
+                })
+                .catch(function () {
+                    status.error("Couldn’t export the PDF.");
+                })
+                .finally(function () {
+                    busy = false;
+                    button.textContent = label;
+                    button.removeAttribute("aria-busy");
+                });
+        });
     }
 
     /** fetch() that resolves to parsed JSON (or null) and rejects on HTTP errors. */
@@ -263,5 +344,6 @@ window.MemberSidebar = (function () {
         createSaveStatus: createSaveStatus,
         createSaver: createSaver,
         fetchJson: fetchJson,
+        bindPdfDownload: bindPdfDownload,
     };
 })();

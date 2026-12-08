@@ -44,7 +44,7 @@
     var boardEl = document.getElementById("board");
     var searchEl = document.getElementById("member-search");
     var filterEl = document.getElementById("member-filter");
-    var statusEl = document.getElementById("save-status");
+    var status = MS.createSaveStatus(document.getElementById("save-status"));
     var sortables = [];
 
     function statusKey(memberId, year) {
@@ -59,7 +59,7 @@
     // ---- Saving ------------------------------------------------------------
     var saver = MS.createSaver({
         initial: state.statuses,
-        status: MS.createSaveStatus(statusEl),
+        status: status,
         send: function (key, value) {
             var parts = key.split("|");
             var url = "/api/members/" + parts[0] + "/years/" + parts[1];
@@ -166,7 +166,7 @@
         );
         var note = el("div", "member-note", entry.note || "Add a note…");
         if (entry.note) card.title = entry.note;
-        else note.style.opacity = "0.6";
+        else note.classList.add("note-empty");
         main.appendChild(note);
         card.appendChild(main);
 
@@ -317,6 +317,17 @@
     }
 
     MS.bindControls(searchEl, filterEl, render);
+    MS.bindPdfDownload(
+        document.getElementById("export-pdf"),
+        status,
+        function () {
+            return "/members/export.pdf";
+        },
+        // Wait for pending saves so the PDF matches the board.
+        function () {
+            return saver.idleAll();
+        }
+    );
     render();
     // Show the newest years first on load.
     boardEl.scrollLeft = boardEl.scrollWidth;

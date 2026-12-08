@@ -1,5 +1,6 @@
 """FastAPI dashboard entry point."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
+from dashboard.pdf_export import (
+    PdfUnavailableError,
+    content_disposition,
+    export_date,
+    export_filename,
+    fetch_avatars,
+    render_pdf,
+    tier_list_avatar_urls,
+    tier_list_pdf_context,
+    timeline_avatar_urls,
+    timeline_pdf_context,
+)
 from dashboard.queries import (
     cutoff_from_range,
     empty_member_timeline,
@@ -490,6 +503,66 @@ async def put_tier_placements(list_id: ListIdPath, body: TierPlacementsBody) -> 
         "id": list_id,
         "tiers": {tier: [str(i) for i in ids] for tier, ids in tiers.items()},
     }
+
+
+# ---- Export PDF ------------------------------------------------------------------
+
+# Renders are CPU-heavy and the endpoints have no auth: run at most two at once
+# so a burst of requests queues instead of starving the dashboard.
+_PDF_RENDERS = asyncio.Semaphore(2)
+
+
+async def _pdf_download(template: str, context: dict, filename: str) -> Response:
+    """Render a ``templates/pdf/`` template and return it as a PDF download."""
+    html = templates.env.get_template(template).render(**context)
+    try:
+        # WeasyPrint is CPU-bound and synchronous: keep it off the event loop.
+        async with _PDF_RENDERS:
+            pdf = await asyncio.to_thread(render_pdf, html)
+    except PdfUnavailableError:
+        logger.exception("PDF export is unavailable (is Pango installed?)")
+        raise HTTPException(
+            status_code=503, detail="PDF export isn’t available on this server"
+        ) from None
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": content_disposition(filename),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/members/export.pdf")
+async def export_member_timeline_pdf() -> Response:
+    """Download the Member Timeline (years with a Year Status) as a PDF."""
+    async with async_session() as session:
+        timeline = await get_member_timeline(session, settings.DISCORD_GUILD_ID)
+    avatars = await fetch_avatars(timeline_avatar_urls(timeline))
+    day = export_date()
+    return await _pdf_download(
+        "pdf/member_timeline.html",
+        timeline_pdf_context(timeline, avatars, day),
+        export_filename("Member Timeline", day.isoformat()),
+    )
+
+
+@app.get("/tier-list/{list_id}/export.pdf")
+async def export_tier_list_pdf(list_id: ListIdPath) -> Response:
+    """Download one Tier List as a PDF."""
+    async with async_session() as session:
+        tier_list = await get_tier_list(session, list_id)
+        if tier_list is None:
+            raise HTTPException(status_code=404, detail="Tier list not found")
+        members = await get_sidebar_members(session)
+    avatars = await fetch_avatars(tier_list_avatar_urls(tier_list, members))
+    day = export_date()
+    return await _pdf_download(
+        "pdf/tier_list.html",
+        tier_list_pdf_context(tier_list, members, avatars, day),
+        export_filename("Tier List", tier_list["name"], day.isoformat()),
+    )
 
 
 @app.get("/health")

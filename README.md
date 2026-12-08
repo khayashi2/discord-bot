@@ -6,7 +6,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 
 - **Bot**: Python 3.12, discord.py v2
 - **Database**: PostgreSQL 16 (via Docker)
-- **Dashboard**: FastAPI + Jinja2 + Chart.js + wordcloud2.js + Tom Select
+- **Dashboard**: FastAPI + Jinja2 + Chart.js + wordcloud2.js + Tom Select; WeasyPrint for PDF exports
 - **Migrations**: Alembic + SQLAlchemy 2.0
 - **CI/CD**: GitHub Actions (lint, test, Docker build)
 
@@ -34,8 +34,8 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 - **Message Sentiment Trend** — a dual-line chart tracking daily positive and negative keyword hits, with a disclaimer that it's keyword-based, not AI-powered
 - **Catchphrase Lifespans** — automatically detects multi-word phrases (2-4 word n-grams) that spike in usage across multiple users, tracks their lifecycle (rising, peaked, or dead), and shows weekly usage timelines. Available on both the landing page and user stats page via Custom View
 - **Brainrot / Meme Leaderboard** — ranks users by brainrot vocabulary usage (skibidi, rizz, sigma, no cap, etc.) using a configurable word list (`config/brainrot.txt`), plus copypasta detection for repeated messages. Three Custom View visualizations on the landing page (leaderboard, top terms, trend over time) and per-user brainrot stats on the user page
-- **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens
-- **Tier List** — a `/tier-list` page for ranking Members into S, A, B, C, D, E and F tiers, using the same Member sidebar as the Member Timeline. Create as many named Tier Lists as you like ("Funniest", "Best gamer", …), drag Members into a tier, reorder them within it (leftmost ranks highest), move them between tiers, or drag them back to unrank. Saved for everyone, works on touch screens
+- **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens. **Export PDF** downloads every year that has a Year Status as a PDF, with message counts and full notes
+- **Tier List** — a `/tier-list` page for ranking Members into S, A, B, C, D, E and F tiers, using the same Member sidebar as the Member Timeline. Create as many named Tier Lists as you like ("Funniest", "Best gamer", …), drag Members into a tier, reorder them within it (leftmost ranks highest), move them between tiers, or drag them back to unrank. Saved for everyone, works on touch screens. **Export PDF** downloads the selected list as a PDF in its tier colours
 
 ## Getting Started
 
@@ -135,6 +135,8 @@ python -m dashboard.app       # dashboard on :8080
 python -m scripts.backfill    # optional history import
 ```
 
+**Export PDF outside Docker** needs Pango, which WeasyPrint renders with: `brew install pango` on macOS, or `apt install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0` on Debian/Ubuntu. Without it the rest of the dashboard works, the export buttons report an error (the server answers 503), and the one test that renders a real PDF is skipped.
+
 The bot's health check server and the dashboard both default to port 8080. To run them together on one machine, give one a different port, e.g. `HEALTH_PORT=8081 python -m bot.main`.
 
 ### Tests and linting
@@ -171,19 +173,21 @@ The Docker image runs the dashboard by default and listens on the platform's `PO
 ├── dashboard/            # Web dashboard (FastAPI)
 │   ├── app.py            # Dashboard entry point & routes
 │   ├── queries.py        # Analytics queries (top users, words, emoji, etc.)
+│   ├── pdf_export.py     # Export PDF: avatar fetching, PDF context, WeasyPrint rendering
 │   ├── templates/        # Jinja2 HTML templates
 │   │   ├── base.html     # Shared layout (nav, head, scripts)
 │   │   ├── index.html    # Main dashboard page
 │   │   ├── user.html     # Per-user stats page
 │   │   ├── members.html  # Member Timeline page
 │   │   ├── tier_list.html        # Tier List page
-│   │   └── _member_sidebar.html  # Member sidebar partial (Timeline & Tier List)
+│   │   ├── _member_sidebar.html  # Member sidebar partial (Timeline & Tier List)
+│   │   └── pdf/          # Print-only templates for Export PDF (Timeline & Tier List)
 │   └── static/           # CSS, JS (Chart.js rendering)
 │       ├── dashboard.js  # Main dashboard charts
 │       ├── user.js       # User stats client-side rendering
 │       ├── members.js    # Member Timeline board (SortableJS)
 │       ├── tier_list.js  # Tier List board (SortableJS)
-│       ├── member-sidebar.js  # Shared sidebar, cards, save status & saver
+│       ├── member-sidebar.js  # Shared sidebar, cards, save status, saver & Export PDF button
 │       └── member-board.css   # Shared layout for the drag-and-drop pages
 ├── db/                   # Database layer
 │   ├── models.py         # SQLAlchemy ORM models
@@ -442,6 +446,19 @@ This section documents the "why" behind key decisions — useful context if you'
 - **Validated on the server.** Tier names come from one `Literal` (`TierValue`), member IDs must be strings of digits that fit `BIGINT`, a Member can't appear twice, every ID must be a human Member (checked with one `= ANY(array)` parameter), and a list holds at most 5,000 placements, which keeps the single `INSERT` under asyncpg's 32,767-parameter limit.
 
 **Consider:** Like the Member Timeline, there is no authentication and no live sync: the last save wins and another open tab won't update until it reloads. Departed Members can still be ranked (they're tagged "Left"), and bots can't be.
+
+### Export PDF (Member Timeline & Tier List)
+
+**What:** Both drag-and-drop pages have an **Export PDF** button that downloads a PDF straight away, named like `Tier List - Funniest - 2026-12-07.pdf`. The server builds it: `GET /tier-list/{id}/export.pdf` and `GET /members/export.pdf` render a print-only Jinja2 template (`templates/pdf/`) and turn it into a PDF with WeasyPrint. The Tier List PDF shows all seven tiers in their colours with ranks, avatars and names; the Member Timeline PDF lists each year that has a Year Status, with the Members under Active, Inactive and Not Relevant, their message counts for that year and their full notes. Pages are numbered.
+
+**Why:**
+- **Real text, a real download.** The browser's "print to PDF" needs an extra step in a dialog, and screenshot libraries (html2canvas + jsPDF) give blurry, unsearchable images. WeasyPrint lays out HTML and CSS as a print engine would, so text stays sharp and selectable, and the layout is ordinary HTML/CSS that can be tested.
+- **Emoji and CJK names.** Several display names here use emoji, Japanese or Chinese characters. Simpler PDF libraries (ReportLab, jsPDF) only ship Latin fonts, while WeasyPrint uses the system's fonts with fallback. The Docker image installs Noto CJK and Noto Color Emoji. "Noto Color Emoji" is deliberately *not* named in the CSS font list: it also contains the digits 0-9 (for keycap emoji), and naming it made every number render with it.
+- **The server never fetches what it's told to.** Avatar URLs come from the database, so before rendering the server downloads them itself, in parallel, only over HTTPS from `cdn.discordapp.com`, only images under 512 KB, at 128px, and embeds them as `data:` URIs. WeasyPrint's own fetcher is limited to `data:`, so a crafted URL can't make the server request anything else. A failed avatar falls back to the Member's initial.
+- **The PDF matches the board.** Saves are optimistic, so before downloading the button waits for pending saves to finish (`saver.idle` / `saver.idleAll`). Names and notes are escaped by Jinja2's autoescaping, and rendering runs in a worker thread (`asyncio.to_thread`) so a large export doesn't block other requests.
+- **File names in any language.** `Content-Disposition` carries an ASCII `filename` plus a UTF-8 `filename*` (RFC 6266), so a list called "Best 🐙" downloads with its real name; characters that aren't allowed in file names are replaced.
+
+**Consider:** WeasyPrint needs Pango and the fonts, which add about 250 MB to the Docker image. The export date uses US/Pacific, like the hour-of-day charts; `tzdata` is installed because slim images have no time-zone database. Like the pages themselves, the export endpoints have no authentication. Each export re-downloads its avatars; a small cache would help if exports become frequent.
 
 ### Async Database Access
 

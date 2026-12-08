@@ -87,7 +87,10 @@
         <h2>Member Timeline</h2>
         <p>Drag a Member into a year to record whether they were Active, Inactive or Not Relevant that year. Click a placed card to edit its note.</p>
     </div>
-    <div id="save-status" role="status" aria-live="polite"></div>
+    <div class="tl-header-actions">
+        <div id="save-status" role="status" aria-live="polite"></div>
+        <button type="button" class="tl-btn" id="export-pdf"{% if timeline.error %} disabled{% endif %}>Export PDF</button>
+    </div>
 </div>
 {% if timeline.error %}
 <div class="tl-error" role="alert">Couldn’t load Member Timeline data. Check the dashboard logs, then reload the page.</div>

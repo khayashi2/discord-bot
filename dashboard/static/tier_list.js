@@ -40,6 +40,7 @@
     var nameInput = document.getElementById("list-name");
     var nameSubmit = document.getElementById("list-name-submit");
     var nameCancel = document.getElementById("list-name-cancel");
+    var exportBtn = document.getElementById("export-pdf");
     var status = MS.createSaveStatus(document.getElementById("save-status"));
     var sortables = [];
     var loadToken = 0; // bumps on every load, so only the newest response applies
@@ -142,6 +143,8 @@
 
     function renderBoard() {
         boardEl.replaceChildren();
+        // Export PDF needs a loaded list.
+        exportBtn.disabled = !(state.lists.length && state.tiers);
         if (!state.lists.length) {
             boardEl.appendChild(
                 el("div", "tier-empty-state", "Create a tier list to start ranking Members.")
@@ -399,6 +402,19 @@
     });
 
     MS.bindControls(searchEl, filterEl, render);
+    MS.bindPdfDownload(
+        exportBtn,
+        status,
+        function () {
+            return state.currentId === null
+                ? null
+                : "/tier-list/" + state.currentId + "/export.pdf";
+        },
+        // Wait for this list's pending saves so the PDF matches the board.
+        function () {
+            return state.currentId === null ? null : saver.idle(state.currentId);
+        }
+    );
 
     var stored = Number(localStorage.getItem(STORAGE_KEY));
     var initial = state.lists.some(function (list) {

@@ -888,6 +888,7 @@ async def test_members_page_renders_with_data():
     assert "Member Timeline" in response.text
     assert "data-timeline=" in response.text
     assert "2023" in response.text
+    assert 'id="export-pdf"' in response.text
 
 
 @pytest.mark.asyncio
@@ -904,6 +905,8 @@ async def test_members_page_renders_when_query_fails():
     assert response.status_code == 200
     assert "Member Timeline" in response.text
     assert "Couldn’t load Member Timeline data" in response.text
+    # Nothing to export when the data didn't load.
+    assert 'id="export-pdf" disabled' in response.text
 
 
 @pytest.mark.asyncio

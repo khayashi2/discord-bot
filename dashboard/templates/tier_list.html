@@ -24,18 +24,6 @@
     .tier-toolbar input:focus { outline: none; border-color: var(--accent); }
     .tier-name-form { display: flex; gap: 0.5rem; flex-wrap: wrap; }
     .tier-name-form[hidden] { display: none; }
-    .tl-btn {
-        background: var(--bg-card);
-        color: var(--text-primary);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 8px;
-        padding: 0.45rem 0.85rem;
-        font-size: 0.85rem;
-        cursor: pointer;
-    }
-    .tl-btn:hover:not(:disabled) { border-color: var(--accent); }
-    .tl-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .tl-btn-primary { background: var(--accent); border-color: var(--accent); }
     .tl-btn-danger:hover:not(:disabled) { color: var(--accent); }
     .tier-board {
         display: flex;
@@ -131,7 +119,10 @@
         <h2>Tier List</h2>
         <p>Drag Members from the sidebar into a tier, S best to F worst. Within a tier, the leftmost Member ranks highest. Drag a Member back to the sidebar (or press ×) to unrank them.</p>
     </div>
-    <div id="save-status" role="status" aria-live="polite"></div>
+    <div class="tl-header-actions">
+        <div id="save-status" role="status" aria-live="polite"></div>
+        <button type="button" class="tl-btn" id="export-pdf" disabled>Export PDF</button>
+    </div>
 </div>
 {% if tier_data.error %}
 <div class="tl-error" role="alert">Couldn’t load Tier List data. Check the dashboard logs, then reload the page.</div>
