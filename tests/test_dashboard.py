@@ -888,10 +888,7 @@ async def test_members_page_renders_with_data():
     assert "Member Timeline" in response.text
     assert "data-timeline=" in response.text
     assert "2023" in response.text
-    # Export PDF: the button, the print heading and the print layout.
     assert 'id="export-pdf"' in response.text
-    assert 'id="print-meta"' in response.text
-    assert "@media print" in response.text
 
 
 @pytest.mark.asyncio

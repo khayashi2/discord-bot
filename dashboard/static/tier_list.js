@@ -402,10 +402,19 @@
     });
 
     MS.bindControls(searchEl, filterEl, render);
-    MS.bindPdfExport(exportBtn, boardEl, function () {
-        var list = currentList();
-        return list ? list.name : "";
-    });
+    MS.bindPdfDownload(
+        exportBtn,
+        status,
+        function () {
+            return state.currentId === null
+                ? null
+                : "/tier-list/" + state.currentId + "/export.pdf";
+        },
+        // Wait for this list's pending saves so the PDF matches the board.
+        function () {
+            return state.currentId === null ? null : saver.idle(state.currentId);
+        }
+    );
 
     var stored = Number(localStorage.getItem(STORAGE_KEY));
     var initial = state.lists.some(function (list) {

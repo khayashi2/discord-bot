@@ -1,0 +1,381 @@
+"""Tests for Export PDF: avatar fetching, template context, file names and routes."""
+
+import base64
+from contextlib import ExitStack
+from datetime import date
+from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from dashboard.app import app, templates
+from dashboard.pdf_export import (
+    AVATAR_MAX_BYTES,
+    PdfUnavailableError,
+    avatar_fetch_url,
+    content_disposition,
+    export_filename,
+    fetch_avatars,
+    render_pdf,
+    tier_list_avatar_urls,
+    tier_list_pdf_context,
+    timeline_avatar_urls,
+    timeline_pdf_context,
+)
+
+AVATAR = "https://cdn.discordapp.com/avatars/1/abc.png?size=1024"
+DAY = date(2026, 12, 7)
+PNG = b"\x89PNG\r\n\x1a\n fake"
+
+
+def _member(mid, name, avatar=None, departed=False, group_year=2024):
+    return {
+        "id": mid,
+        "display_name": name,
+        "username": name.lower(),
+        "avatar_url": avatar,
+        "departed": departed,
+        "lurker": False,
+        "group_year": group_year,
+    }
+
+
+# ---- Avatars -----------------------------------------------------------------
+
+
+def test_avatar_fetch_url_asks_discord_cdn_for_128px():
+    url = avatar_fetch_url(AVATAR)
+    parts = urlsplit(url)
+    assert parts.hostname == "cdn.discordapp.com"
+    assert parse_qs(parts.query) == {"size": ["128"]}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        None,
+        "",
+        "http://cdn.discordapp.com/avatars/1/abc.png",  # not HTTPS
+        "https://example.com/avatar.png",
+        "https://cdn.discordapp.com.evil.example/a.png",
+        "https://cdn.discordapp.com:8443/avatars/1/abc.png",
+        "file:///etc/passwd",
+        "https://[not-a-host/a.png",
+    ],
+)
+def test_avatar_fetch_url_rejects_other_hosts(url):
+    """Only Discord's CDN is fetched, so a stored URL can't make the server
+    request arbitrary hosts."""
+    assert avatar_fetch_url(url) is None
+
+
+def _transport(handler):
+    requested = []
+
+    def wrapped(request):
+        requested.append(str(request.url))
+        return handler(request)
+
+    return httpx.MockTransport(wrapped), requested
+
+
+@pytest.mark.asyncio
+async def test_fetch_avatars_embeds_images_as_data_uris():
+    transport, requested = _transport(
+        lambda r: httpx.Response(
+            200, content=PNG, headers={"content-type": "image/png"}
+        )
+    )
+    result = await fetch_avatars([AVATAR, AVATAR, None], transport=transport)
+    assert result == {AVATAR: "data:image/png;base64," + base64.b64encode(PNG).decode()}
+    assert len(requested) == 1  # duplicates fetched once
+    assert "size=128" in requested[0]
+
+
+@pytest.mark.asyncio
+async def test_fetch_avatars_never_requests_other_hosts():
+    transport, requested = _transport(lambda r: httpx.Response(200))
+    result = await fetch_avatars(["https://example.com/a.png"], transport=transport)
+    assert result == {}
+    assert requested == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(404, content=PNG, headers={"content-type": "image/png"}),
+        httpx.Response(
+            200, content=b"<svg/>", headers={"content-type": "image/svg+xml"}
+        ),
+        httpx.Response(200, content=b"<html>", headers={"content-type": "text/html"}),
+        httpx.Response(
+            200,
+            content=b"x" * (AVATAR_MAX_BYTES + 1),
+            headers={"content-type": "image/png"},
+        ),
+    ],
+    ids=["not-found", "svg", "html", "too-big"],
+)
+@pytest.mark.asyncio
+async def test_fetch_avatars_skips_bad_responses(response):
+    """Failures fall back to the Member's initial instead of breaking the PDF."""
+    transport, _ = _transport(lambda r: response)
+    assert await fetch_avatars([AVATAR], transport=transport) == {}
+
+
+@pytest.mark.asyncio
+async def test_fetch_avatars_survives_network_errors():
+    def boom(request):
+        raise httpx.ConnectError("offline", request=request)
+
+    transport, _ = _transport(boom)
+    assert await fetch_avatars([AVATAR], transport=transport) == {}
+
+
+# ---- Context builders ----------------------------------------------------------
+
+
+def test_tier_list_context_keeps_tier_and_rank_order():
+    members = [
+        _member("1", "Ann", AVATAR),
+        _member("2", "Bob", departed=True),
+        _member("3", "Cat"),
+    ]
+    tier_list = {
+        "id": 5,
+        "name": "Funniest",
+        "tiers": {
+            "S": ["3", "1"],
+            "A": [],
+            "B": ["2", "999"],
+            "C": [],
+            "D": [],
+            "E": [],
+            "F": [],
+        },
+    }
+    ctx = tier_list_pdf_context(tier_list, members, {AVATAR: "data:x"}, DAY)
+    assert [t["tier"] for t in ctx["tiers"]] == ["S", "A", "B", "C", "D", "E", "F"]
+    assert [m["name"] for m in ctx["tiers"][0]["members"]] == ["Cat", "Ann"]
+    assert ctx["tiers"][0]["members"][1]["avatar"] == "data:x"
+    assert ctx["tiers"][0]["members"][0]["avatar"] is None
+    # Unknown IDs (e.g. a bot) are skipped, like on the page.
+    assert [m["name"] for m in ctx["tiers"][2]["members"]] == ["Bob"]
+    assert ctx["tiers"][2]["members"][0]["departed"] is True
+    assert ctx["ranked"] == 3
+    assert ctx["subtitle"] == "Funniest"
+    assert ctx["exported"] == "Exported Dec 7, 2026"
+    assert tier_list_avatar_urls(tier_list, members) == [AVATAR]
+
+
+def _timeline():
+    return {
+        "years": [2022, 2023, 2024],
+        "members": [
+            _member("1", "zed", AVATAR, group_year=2022),
+            _member("2", "Amy", group_year=2024),
+            _member("3", "Bea", group_year=2024),
+        ],
+        "statuses": [
+            {"member_id": "1", "year": 2024, "status": "active", "note": None},
+            {"member_id": "2", "year": 2024, "status": "active", "note": "Ran events"},
+            {"member_id": "3", "year": 2024, "status": "not_relevant", "note": None},
+            {"member_id": "1", "year": 2022, "status": "inactive", "note": ""},
+            {"member_id": "999", "year": 2023, "status": "active", "note": None},
+        ],
+        "message_counts": {"1": {"2024": 1, "2022": 40}, "2": {"2024": 1234}},
+    }
+
+
+def test_timeline_context_only_years_with_year_statuses():
+    ctx = timeline_pdf_context(_timeline(), {}, DAY)
+    # 2023 only has an unknown Member, so it's left out; oldest first.
+    assert [y["year"] for y in ctx["years"]] == [2022, 2024]
+    y2024 = ctx["years"][1]
+    assert y2024["joined"] == 2
+    assert [z["status"] for z in y2024["zones"]] == [
+        "active",
+        "inactive",
+        "not_relevant",
+    ]
+    assert [z["label"] for z in y2024["zones"]] == [
+        "Active",
+        "Inactive",
+        "Not Relevant",
+    ]
+    active = y2024["zones"][0]["members"]
+    assert [m["name"] for m in active] == ["Amy", "zed"]  # case-insensitive sort
+    assert active[0]["note"] == "Ran events" and active[0]["messages"] == 1234
+    assert active[1]["note"] == "" and active[1]["messages"] == 1
+    assert y2024["zones"][1]["members"] == []
+    assert ctx["years"][0]["zones"][1]["members"][0]["messages"] == 40
+    assert timeline_avatar_urls(_timeline()) == [AVATAR]
+
+
+# ---- File names ------------------------------------------------------------------
+
+
+def test_export_filename_strips_unsafe_characters():
+    assert (
+        export_filename("Tier List", 'Best/Worst: "ever"?', "2026-12-07")
+        == "Tier List - Best-Worst- -ever - 2026-12-07.pdf"
+    )
+    assert export_filename("Member Timeline", "", "2026-12-07") == (
+        "Member Timeline - 2026-12-07.pdf"
+    )
+
+
+def test_content_disposition_carries_unicode_names():
+    header = content_disposition("Tier List - 🐙 古 - 2026-12-07.pdf")
+    assert header.startswith('attachment; filename="Tier List - _ _ - 2026-12-07.pdf"')
+    assert "filename*=UTF-8''Tier%20List%20-%20%F0%9F%90%99%20%E5%8F%A4" in header
+
+
+# ---- Templates -------------------------------------------------------------------
+
+
+def test_pdf_templates_escape_names_and_notes():
+    """Names and notes are user-controlled: they must be escaped in the HTML."""
+    timeline = _timeline()
+    timeline["members"][1]["display_name"] = "<script>x</script>"
+    timeline["statuses"][1]["note"] = "<img src=x onerror=alert(1)>"
+    html = templates.env.get_template("pdf/member_timeline.html").render(
+        **timeline_pdf_context(timeline, {}, DAY)
+    )
+    assert "<script>x" not in html and "&lt;script&gt;x" in html
+    assert "<img src=x" not in html
+    assert "1,234 msgs" in html
+
+
+# ---- Routes ----------------------------------------------------------------------
+
+
+def _session(stack):
+    factory = stack.enter_context(patch("dashboard.app.async_session"))
+    session = AsyncMock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=session)
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    return session
+
+
+async def _get(path):
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get(path)
+
+
+def _tier_list_patches(stack, tier_list):
+    _session(stack)
+    stack.enter_context(
+        patch("dashboard.app.get_tier_list", AsyncMock(return_value=tier_list))
+    )
+    stack.enter_context(
+        patch(
+            "dashboard.app.get_sidebar_members",
+            AsyncMock(return_value=[_member("1", "Ann", AVATAR)]),
+        )
+    )
+    stack.enter_context(
+        patch("dashboard.app.fetch_avatars", AsyncMock(return_value={}))
+    )
+    stack.enter_context(patch("dashboard.app.export_date", MagicMock(return_value=DAY)))
+    return stack.enter_context(
+        patch("dashboard.app.render_pdf", MagicMock(return_value=b"%PDF-1.7 fake"))
+    )
+
+
+@pytest.mark.asyncio
+async def test_tier_list_export_downloads_a_pdf():
+    tier_list = {"id": 5, "name": "Funniest 🐙", "tiers": {"S": ["1"]}}
+    with ExitStack() as stack:
+        render = _tier_list_patches(stack, tier_list)
+        response = await _get("/tier-list/5/export.pdf")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content == b"%PDF-1.7 fake"
+    assert response.headers["cache-control"] == "no-store"
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="Tier List - Funniest _ - ')
+    assert "%F0%9F%90%99%20-%202026-12-07.pdf" in disposition
+    html = render.call_args.args[0]
+    assert "Funniest 🐙" in html and "Ann" in html
+
+
+@pytest.mark.asyncio
+async def test_tier_list_export_404_for_unknown_list():
+    with ExitStack() as stack:
+        render = _tier_list_patches(stack, None)
+        response = await _get("/tier-list/5/export.pdf")
+    assert response.status_code == 404
+    render.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_tier_list_export_rejects_out_of_range_id():
+    response = await _get(f"/tier-list/{2**31}/export.pdf")
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_export_503_when_weasyprint_is_unavailable():
+    with ExitStack() as stack:
+        render = _tier_list_patches(stack, {"id": 5, "name": "x", "tiers": {}})
+        render.side_effect = PdfUnavailableError("no pango")
+        response = await _get("/tier-list/5/export.pdf")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "PDF export isn’t available on this server"
+
+
+@pytest.mark.asyncio
+async def test_timeline_export_downloads_a_pdf():
+    with ExitStack() as stack:
+        _session(stack)
+        stack.enter_context(
+            patch(
+                "dashboard.app.get_member_timeline", AsyncMock(return_value=_timeline())
+            )
+        )
+        fetch = stack.enter_context(
+            patch("dashboard.app.fetch_avatars", AsyncMock(return_value={}))
+        )
+        stack.enter_context(
+            patch("dashboard.app.export_date", MagicMock(return_value=DAY))
+        )
+        render = stack.enter_context(
+            patch("dashboard.app.render_pdf", MagicMock(return_value=b"%PDF-1.7 fake"))
+        )
+        response = await _get("/members/export.pdf")
+    assert response.status_code == 200
+    assert (
+        'filename="Member Timeline - 2026-12-07.pdf"'
+        in (response.headers["content-disposition"])
+    )
+    assert fetch.await_args.args[0] == [AVATAR]  # only placed Members' avatars
+    html = render.call_args.args[0]
+    assert "Ran events" in html and "Not Relevant" in html
+
+
+# ---- Real rendering (needs Pango; runs in the Docker image) ------------------------
+
+
+def _weasyprint_loads():
+    try:
+        import weasyprint  # noqa: F401
+    except (ImportError, OSError):
+        return False
+    return True
+
+
+@pytest.mark.skipif(not _weasyprint_loads(), reason="WeasyPrint/Pango not installed")
+def test_render_pdf_produces_a_pdf_and_fetches_nothing():
+    timeline = _timeline()
+    # A non-data URL must not be fetched; the image is simply dropped.
+    html = templates.env.get_template("pdf/member_timeline.html").render(
+        **timeline_pdf_context(timeline, {AVATAR: "https://example.com/x.png"}, DAY)
+    )
+    with patch("urllib.request.OpenerDirector.open") as opened:
+        pdf = render_pdf(html)
+    assert pdf.startswith(b"%PDF")
+    opened.assert_not_called()

@@ -1,0 +1,57 @@
+{% extends "pdf/_base.html" %}
+{% block meta_extra %} · {{ years | length }} {{ "year" if years | length == 1 else "years" }} with Year Statuses{% endblock %}
+{% block styles %}
+    section.year { margin-bottom: 10pt; }
+    h2 {
+        font-size: 12pt;
+        border-bottom: 1pt solid #d6d8e1;
+        padding-bottom: 2pt;
+        margin-bottom: 5pt;
+        break-after: avoid;
+    }
+    h2 span { font-weight: 400; font-size: 9pt; color: #5a5e73; }
+    .zone { margin-bottom: 5pt; }
+    h3 {
+        font-size: 8.5pt;
+        margin-bottom: 3pt;
+        break-after: avoid;
+    }
+    h3 span { color: #5a5e73; font-weight: 400; }
+    .zone-active h3 { color: #1f8a5b; }
+    .zone-inactive h3 { color: #b46f0c; }
+    .zone-not_relevant h3 { color: #5f6480; }
+    .card {
+        display: inline-block;
+        width: 32%;
+        margin: 0 0.6% 4pt 0;
+        padding: 4pt 5pt;
+        background: #fff;
+        border: 0.75pt solid #d6d8e1;
+        border-left-width: 3pt;
+        border-radius: 4pt;
+        vertical-align: top;
+        break-inside: avoid;
+    }
+    .zone-active .card { border-left-color: #3ecf8e; }
+    .zone-inactive .card { border-left-color: #f0a93b; }
+    .zone-not_relevant .card { border-left-color: #8b90a8; }
+    .card .avatar, .card .avatar-fallback { float: left; }
+    .card .text { margin-left: 32pt; min-height: 26pt; }
+    .msgs { color: #5a5e73; font-size: 7.5pt; }
+    .note { font-style: italic; color: #3d4157; font-size: 7.5pt; margin-top: 1pt; }
+{% endblock %}
+{% block body %}
+{% for y in years %}
+<section class="year">
+    <h2>{{ y.year }} <span>· {{ y.joined }} joined</span></h2>
+    {% for z in y.zones if z.members %}
+    <div class="zone zone-{{ z.status }}">
+        <h3>{{ z.label }} <span>· {{ z.members | length }}</span></h3>
+        {%- for m in z.members %}<div class="card">{% include "pdf/_avatar.html" %}<div class="text"><div class="name">{{ m.name }}{% if m.departed %}<span class="tag-left">Left</span>{% endif %}</div><div class="msgs">{{ "{:,}".format(m.messages) }} {{ "msg" if m.messages == 1 else "msgs" }}</div>{% if m.note %}<div class="note">{{ m.note }}</div>{% endif %}</div></div>{% endfor -%}
+    </div>
+    {% endfor %}
+</section>
+{% else %}
+<p class="empty">No Year Statuses recorded yet.</p>
+{% endfor %}
+{% endblock %}

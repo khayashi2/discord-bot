@@ -1,0 +1,58 @@
+{# Base for server-rendered PDF exports (WeasyPrint). Everything is inline:
+   the renderer may not fetch anything but data: URIs. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>{{ title }}{% if subtitle %} - {{ subtitle }}{% endif %}</title>
+<style>
+    @page {
+        size: {% block page_size %}letter portrait{% endblock %};
+        margin: 14mm 12mm 16mm;
+        @bottom-left { content: "{{ title }}"; font-family: "DejaVu Sans", sans-serif; font-size: 7.5pt; color: #8a8ea3; }
+        @bottom-right { content: "Page " counter(page) " of " counter(pages); font-family: "DejaVu Sans", sans-serif; font-size: 7.5pt; color: #8a8ea3; }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+        /* CJK names use Noto Sans CJK; emoji come from the system's font
+           fallback. Don't list "Noto Color Emoji" here: it also has 0-9
+           (for keycaps), and Pango would draw every digit with it. */
+        font-family: "DejaVu Sans", "Noto Sans CJK JP", sans-serif;
+        font-size: 9pt;
+        color: #15172b;
+    }
+    header { margin-bottom: 10pt; }
+    h1 { font-size: 17pt; font-weight: 700; }
+    .meta { color: #5a5e73; font-size: 9pt; margin-top: 2pt; }
+    .avatar, .avatar-fallback {
+        width: 26pt;
+        height: 26pt;
+        border-radius: 50%;
+    }
+    .avatar-fallback {
+        display: inline-block;
+        background: #e3e5ec;
+        color: #5a5e73;
+        font-weight: 700;
+        text-align: center;
+        line-height: 26pt;
+    }
+    .name { font-weight: 700; overflow-wrap: break-word; }
+    .tag-left {
+        font-size: 6.5pt;
+        font-weight: 700;
+        color: #a3263d;
+        margin-left: 2pt;
+    }
+    .empty { color: #8a8ea3; font-style: italic; }
+    {% block styles %}{% endblock %}
+</style>
+</head>
+<body>
+<header>
+    <h1>{{ title }}</h1>
+    <p class="meta">{% if subtitle %}{{ subtitle }} · {% endif %}{{ exported }}{% block meta_extra %}{% endblock %}</p>
+</header>
+{% block body %}{% endblock %}
+</body>
+</html>

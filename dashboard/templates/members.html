@@ -79,25 +79,6 @@
         width: 100%;
     }
     .note-input:focus { outline: none; border-color: var(--accent); }
-    /* Export PDF: landscape, years wrap onto rows instead of scrolling, and
-       only years with at least one Year Status are printed. */
-    @page { size: landscape; margin: 10mm; }
-    @media print {
-        .tl-board {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-            gap: 0.6rem;
-            overflow: visible;
-            padding: 0;
-        }
-        .year-col { width: auto; border-color: #d6d8e1; padding: 0.6rem; }
-        .year-col.year-empty { display: none; }
-        .zone-list { min-height: 0; border-style: solid; }
-        .zone-list:empty { display: none; }
-        .member-note { white-space: normal; }
-        .member-note.note-empty { display: none; }
-        .zone-list .member-card { cursor: auto; }
-    }
 </style>
 {% endblock %}
 
@@ -105,10 +86,9 @@
 <div class="tl-header">
     <div>
         <h2>Member Timeline</h2>
-        <p class="tl-help">Drag a Member into a year to record whether they were Active, Inactive or Not Relevant that year. Click a placed card to edit its note.</p>
-        <p class="print-only print-meta" id="print-meta"></p>
+        <p>Drag a Member into a year to record whether they were Active, Inactive or Not Relevant that year. Click a placed card to edit its note.</p>
     </div>
-    <div class="tl-header-actions no-print">
+    <div class="tl-header-actions">
         <div id="save-status" role="status" aria-live="polite"></div>
         <button type="button" class="tl-btn" id="export-pdf"{% if timeline.error %} disabled{% endif %}>Export PDF</button>
     </div>

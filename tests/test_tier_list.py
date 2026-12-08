@@ -126,10 +126,7 @@ async def test_tier_list_page_renders():
     assert "data-tiers=" in response.text
     assert "Funniest" in response.text
     assert "Couldn’t load Tier List data" not in response.text
-    # Export PDF: the button, the print heading and the print layout.
     assert 'id="export-pdf"' in response.text
-    assert 'id="print-meta"' in response.text
-    assert "@media print" in response.text
 
 
 @pytest.mark.asyncio

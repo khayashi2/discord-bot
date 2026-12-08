@@ -110,16 +110,6 @@
         padding: 2.5rem 1rem;
         text-align: center;
     }
-    @page { margin: 12mm; }
-    @media print {
-        .tier-toolbar { display: none; }
-        .tier-board { border-color: #d6d8e1; }
-        .tier-row { break-inside: avoid; min-height: 0; }
-        .tier-items { min-height: 72px; }
-        /* Wider cards so full names fit without breaking mid-word. */
-        .member-card.tier-card { width: 104px; }
-        .tier-card .member-name { overflow-wrap: break-word; }
-    }
 </style>
 {% endblock %}
 
@@ -127,10 +117,9 @@
 <div class="tl-header">
     <div>
         <h2>Tier List</h2>
-        <p class="tl-help">Drag Members from the sidebar into a tier, S best to F worst. Within a tier, the leftmost Member ranks highest. Drag a Member back to the sidebar (or press ×) to unrank them.</p>
-        <p class="print-only print-meta" id="print-meta"></p>
+        <p>Drag Members from the sidebar into a tier, S best to F worst. Within a tier, the leftmost Member ranks highest. Drag a Member back to the sidebar (or press ×) to unrank them.</p>
     </div>
-    <div class="tl-header-actions no-print">
+    <div class="tl-header-actions">
         <div id="save-status" role="status" aria-live="polite"></div>
         <button type="button" class="tl-btn" id="export-pdf" disabled>Export PDF</button>
     </div>

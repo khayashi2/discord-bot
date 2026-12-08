@@ -1,7 +1,8 @@
 /**
  * Shared pieces for the Member drag-and-drop pages (Member Timeline, Tier List):
  * the Member sidebar (search, filter, Join Date year groups), Member cards, the
- * save-status indicator, an ordered, rollback-aware saver and Export PDF.
+ * save-status indicator, an ordered, rollback-aware saver and the Export PDF
+ * download.
  *
  * All DOM is built with createElement/textContent because names are
  * user-controlled.
@@ -26,8 +27,7 @@ window.MemberSidebar = (function () {
 
     /**
      * Discord avatar URLs are stored at size=1024, but cards show them at
-     * 32-48px: ask the CDN for 128px (sharp on 2x screens and in Export PDF,
-     * and it keeps a PDF of a full tier list small).
+     * 32-48px: ask the CDN for 128px, which is still sharp on 2x screens.
      */
     function avatarSrc(url) {
         try {
@@ -245,91 +245,71 @@ window.MemberSidebar = (function () {
             idle: function (key) {
                 return queues.get(key) || Promise.resolve();
             },
+            /** Promise that settles once every queued write (any key) has. */
+            idleAll: function () {
+                return Promise.all(Array.from(queues.values()));
+            },
         };
     }
 
-    /** Today as YYYY-MM-DD in local time, for export file names. */
-    function localIsoDate() {
-        var d = new Date();
-        return [
-            d.getFullYear(),
-            String(d.getMonth() + 1).padStart(2, "0"),
-            String(d.getDate()).padStart(2, "0"),
-        ].join("-");
-    }
-
-    /**
-     * Switch lazy avatars under `root` to eager so off-screen ones start
-     * loading; otherwise they can print blank.
-     */
-    function loadEagerly(root) {
-        root.querySelectorAll("img").forEach(function (img) {
-            img.loading = "eager";
-        });
-    }
-
-    /**
-     * Resolve once every image under `root` has loaded or failed, or after
-     * `timeoutMs`.
-     */
-    function loadImages(root, timeoutMs) {
-        var waits = [];
-        loadEagerly(root);
-        root.querySelectorAll("img").forEach(function (img) {
-            if (img.complete) return;
-            waits.push(
-                new Promise(function (resolve) {
-                    img.addEventListener("load", resolve, { once: true });
-                    img.addEventListener("error", resolve, { once: true });
-                })
-            );
-        });
-        return Promise.race([
-            Promise.all(waits),
-            new Promise(function (resolve) {
-                setTimeout(resolve, timeoutMs);
-            }),
-        ]);
-    }
-
-    /**
-     * Export PDF: `button` opens the browser's print dialog ("Save as PDF"),
-     * styled by the print rules in member-board.css. `getSubtitle()` returns
-     * what is being exported (e.g. the tier list name, or ""); it goes in the
-     * print heading (#print-meta) and, with the page heading and today's
-     * date, in document.title, which browsers use as the suggested file name.
-     * Ctrl/Cmd+P gets the same heading through `beforeprint`, and starts the
-     * avatars loading, but can't wait for them the way the button does.
-     */
-    function bindPdfExport(button, root, getSubtitle) {
-        var metaEl = document.getElementById("print-meta");
-        var heading = document.querySelector(".tl-header h2").textContent;
-        var pageTitle = document.title;
-        var busy = false;
-
-        function prepare() {
-            loadEagerly(root);
-            var subtitle = getSubtitle();
-            var today = new Date().toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-            });
-            metaEl.textContent = (subtitle ? subtitle + " · " : "") + "Exported " + today;
-            document.title = [heading, subtitle, localIsoDate()].filter(Boolean).join(" - ");
+    /** The file name from a Content-Disposition header (filename* first). */
+    function dispositionFilename(header) {
+        if (!header) return null;
+        var star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+        if (star) {
+            try {
+                return decodeURIComponent(star[1]);
+            } catch (e) {
+                // Malformed encoding: fall back to the plain filename.
+            }
         }
+        var plain = /filename="([^"]*)"/i.exec(header);
+        return plain ? plain[1] : null;
+    }
 
-        window.addEventListener("beforeprint", prepare);
-        window.addEventListener("afterprint", function () {
-            document.title = pageTitle;
-        });
+    /**
+     * Export PDF: on click, wait for `ready()` (pending saves, so the PDF
+     * matches the board), then download the PDF the server renders at
+     * `getUrl()`. Failures are reported through `status`.
+     */
+    function bindPdfDownload(button, status, getUrl, ready) {
+        var busy = false;
         button.addEventListener("click", function () {
-            if (busy) return;
+            var url = getUrl();
+            if (busy || !url) return;
             busy = true;
-            loadImages(root, 5000).then(function () {
-                busy = false;
-                window.print();
-            });
+            var label = button.textContent;
+            button.textContent = "Preparing PDF…";
+            button.setAttribute("aria-busy", "true");
+            Promise.resolve(ready())
+                .then(function () {
+                    return fetch(url);
+                })
+                .then(function (resp) {
+                    if (!resp.ok) throw new Error("HTTP " + resp.status);
+                    var name =
+                        dispositionFilename(resp.headers.get("Content-Disposition")) ||
+                        "export.pdf";
+                    return resp.blob().then(function (blob) {
+                        var link = el("a");
+                        link.href = URL.createObjectURL(blob);
+                        link.download = name;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(function () {
+                            URL.revokeObjectURL(link.href);
+                        }, 10000);
+                    });
+                })
+                .catch(function () {
+                    status.error("Couldn’t export the PDF.");
+                })
+                .finally(function () {
+                    busy = false;
+                    button.textContent = label;
+                    button.removeAttribute("aria-busy");
+                });
         });
     }
 
@@ -363,6 +343,6 @@ window.MemberSidebar = (function () {
         createSaveStatus: createSaveStatus,
         createSaver: createSaver,
         fetchJson: fetchJson,
-        bindPdfExport: bindPdfExport,
+        bindPdfDownload: bindPdfDownload,
     };
 })();

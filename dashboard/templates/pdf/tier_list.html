@@ -1,0 +1,56 @@
+{% extends "pdf/_base.html" %}
+{% block meta_extra %} · {{ ranked }} ranked{% endblock %}
+{% block styles %}
+    table.tiers { width: 100%; border-collapse: separate; border-spacing: 0 3pt; }
+    tr { break-inside: avoid; }
+    th.label {
+        width: 44pt;
+        vertical-align: middle;
+        text-align: center;
+        color: #1a1a2e;
+        border-radius: 5pt 0 0 5pt;
+    }
+    .letter { display: block; font-size: 22pt; font-weight: 800; line-height: 1; }
+    .count { display: block; font-size: 7pt; font-weight: 700; opacity: 0.7; margin-top: 2pt; }
+    .tier-S { background: #ff7f7f; }
+    .tier-A { background: #ffbf7f; }
+    .tier-B { background: #ffdf7f; }
+    .tier-C { background: #ffff7f; }
+    .tier-D { background: #bfff7f; }
+    .tier-E { background: #7fff7f; }
+    .tier-F { background: #7fbfff; }
+    td.items {
+        background: #f1f2f6;
+        border-radius: 0 5pt 5pt 0;
+        padding: 4pt;
+        height: 62pt;
+        vertical-align: top;
+    }
+    .card {
+        display: inline-block;
+        width: 66pt;
+        margin: 2pt;
+        padding: 4pt 3pt 3pt;
+        background: #fff;
+        border: 0.75pt solid #d6d8e1;
+        border-radius: 5pt;
+        text-align: center;
+        vertical-align: top;
+        position: relative;
+    }
+    .card .avatar, .card .avatar-fallback { width: 30pt; height: 30pt; line-height: 30pt; }
+    .card .name { font-size: 7pt; margin-top: 2pt; }
+    .rank { position: absolute; top: 2pt; left: 3pt; font-size: 6pt; font-weight: 700; color: #5a5e73; }
+{% endblock %}
+{% block body %}
+<table class="tiers">
+{% for row in tiers %}
+    <tr>
+        <th class="label tier-{{ row.tier }}"><span class="letter">{{ row.tier }}</span><span class="count">{{ row.members | length }}</span></th>
+        <td class="items">
+        {%- for m in row.members %}<div class="card"><span class="rank">{{ loop.index }}</span>{% include "pdf/_avatar.html" %}<div class="name">{{ m.name }}{% if m.departed %}<span class="tag-left">Left</span>{% endif %}</div></div>{% endfor -%}
+        </td>
+    </tr>
+{% endfor %}
+</table>
+{% endblock %}
