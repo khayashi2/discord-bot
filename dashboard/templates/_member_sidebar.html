@@ -1,0 +1,15 @@
+{# Member sidebar shared by drag-and-drop pages; filled by member-sidebar.js.
+   Set `sidebar_heading` before including to show a heading above the controls. #}
+<aside class="tl-sidebar">
+    {% if sidebar_heading %}<h3 class="sidebar-heading">{{ sidebar_heading }}</h3>{% endif %}
+    <div class="tl-controls">
+        <input type="search" id="member-search" placeholder="Search Members" aria-label="Search Members" autocomplete="off">
+        <select id="member-filter" aria-label="Filter Members">
+            <option value="all">All</option>
+            <option value="current">Current</option>
+            <option value="departed">Departed</option>
+            <option value="lurkers">Lurkers</option>
+        </select>
+    </div>
+    <div id="sidebar-groups"></div>
+</aside>

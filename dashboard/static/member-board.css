@@ -1,0 +1,130 @@
+/* Shared layout for Member drag-and-drop pages (Member Timeline, Tier List):
+   page header, save status, Member sidebar and Member cards. */
+.tl-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+}
+.tl-header h2 { font-size: 1.3rem; }
+.tl-header p { color: var(--text-secondary); font-size: 0.85rem; }
+#save-status {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    min-height: 1.2em;
+}
+#save-status.error { color: var(--accent); font-weight: 600; }
+.tl-error {
+    background: rgba(233, 69, 96, 0.15);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+}
+.tl-layout {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: start;
+}
+.tl-sidebar {
+    background: var(--bg-secondary);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 12px;
+    padding: 1rem;
+}
+.tl-controls { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+.tl-controls input,
+.tl-controls select {
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    padding: 0.45rem 0.65rem;
+    font-size: 0.85rem;
+    width: 100%;
+}
+.tl-controls input:focus,
+.tl-controls select:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+#sidebar-groups { max-height: 70vh; overflow-y: auto; padding-right: 0.25rem; }
+.group-heading {
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    margin: 0.75rem 0 0.35rem;
+}
+.member-list { list-style: none; min-height: 8px; }
+.member-card {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    background: var(--bg-card);
+    border-radius: 8px;
+    padding: 0.45rem 0.6rem;
+    margin-bottom: 0.4rem;
+    cursor: grab;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    position: relative;
+}
+.member-card:hover { border-color: var(--accent); }
+.member-card .avatar,
+.member-card .avatar-fallback {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    flex: none;
+    object-fit: cover;
+}
+.avatar-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-weight: 700;
+    text-transform: uppercase;
+}
+.member-main { min-width: 0; flex: 1; }
+.member-name {
+    font-size: 0.9rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.member-sub { font-size: 0.75rem; color: var(--text-secondary); }
+.tag {
+    display: inline-block;
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    margin-left: 0.3rem;
+    vertical-align: middle;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-primary);
+}
+.tag-left { background: rgba(233, 69, 96, 0.35); }
+.tag-lurker { background: rgba(139, 144, 168, 0.35); }
+.card-remove {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 1.1rem;
+    cursor: pointer;
+    padding: 0 0.25rem;
+    line-height: 1;
+}
+.card-remove:hover { color: var(--accent); }
+.sortable-ghost { opacity: 0.4; }
+.tl-empty { color: var(--text-secondary); font-size: 0.85rem; padding: 0.5rem 0; }
+@media (max-width: 800px) {
+    .tl-layout { grid-template-columns: minmax(0, 1fr); }
+    #sidebar-groups { max-height: 45vh; }

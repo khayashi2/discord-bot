@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="/static/member-board.css">
+<style>
+    .tier-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+    }
+    .tier-toolbar select,
+    .tier-toolbar input {
+        background: var(--bg-card);
+        color: var(--text-primary);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 8px;
+        padding: 0.45rem 0.65rem;
+        font-size: 0.9rem;
+    }
+    .tier-toolbar select { min-width: 220px; }
+    .tier-toolbar select:focus,
+    .tier-toolbar input:focus { outline: none; border-color: var(--accent); }
+    .tier-name-form { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+    .tier-name-form[hidden] { display: none; }
+    .tl-btn {
+        background: var(--bg-card);
+        color: var(--text-primary);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 8px;
+        padding: 0.45rem 0.85rem;
+        font-size: 0.85rem;
+        cursor: pointer;
+    }
+    .tl-btn:hover:not(:disabled) { border-color: var(--accent); }
+    .tl-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .tl-btn-primary { background: var(--accent); border-color: var(--accent); }
+    .tl-btn-danger:hover:not(:disabled) { color: var(--accent); }
+    .tier-board {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        background: var(--bg-secondary);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        border-radius: 12px;
+        padding: 4px;
+    }
+    .tier-row {
+        display: flex;
+        min-height: 96px;
+        background: var(--bg-primary);
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    .tier-label {
+        flex: none;
+        width: 76px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #1a1a2e;
+    }
+    .tier-letter { font-size: 2rem; font-weight: 800; line-height: 1; }
+    .tier-count { font-size: 0.7rem; font-weight: 700; opacity: 0.7; margin-top: 0.2rem; }
+    .tier-S { background: #ff7f7f; }
+    .tier-A { background: #ffbf7f; }
+    .tier-B { background: #ffdf7f; }
+    .tier-C { background: #ffff7f; }
+    .tier-D { background: #bfff7f; }
+    .tier-E { background: #7fff7f; }
+    .tier-F { background: #7fbfff; }
+    .tier-items {
+        flex: 1;
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        gap: 0.4rem;
+        padding: 0.45rem;
+        min-height: 96px;
+    }
+    .member-card.tier-card {
+        flex-direction: column;
+        width: 86px;
+        margin: 0;
+        padding: 0.45rem 0.3rem 0.35rem;
+        gap: 0.3rem;
+        text-align: center;
+    }
+    .tier-card .avatar,
+    .tier-card .avatar-fallback { width: 48px; height: 48px; }
+    .tier-card .member-name { font-size: 0.72rem; width: 100%; }
+    .tier-rank {
+        position: absolute;
+        top: 3px;
+        left: 6px;
+        font-size: 0.65rem;
+        font-weight: 700;
+        color: var(--text-secondary);
+    }
+    .tier-card .card-remove {
+        position: absolute;
+        top: 0;
+        right: 0;
+        opacity: 0;
+    }
+    .tier-card:hover .card-remove,
+    .tier-card .card-remove:focus-visible { opacity: 1; }
+    @media (hover: none) {
+        .tier-card .card-remove { opacity: 1; }
+    }
+    .sidebar-heading { font-size: 1rem; margin-bottom: 0.6rem; }
+    .sidebar-list.drop-only {
+        min-height: 64px;
+        border: 1px dashed rgba(255, 255, 255, 0.15);
+        border-radius: 8px;
+    }
+    .tier-empty-state {
+        color: var(--text-secondary);
+        padding: 2.5rem 1rem;
+        text-align: center;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="tl-header">
+    <div>
+        <h2>Tier List</h2>
+        <p>Drag Members from the sidebar into a tier, S best to F worst. Within a tier, the leftmost Member ranks highest. Drag a Member back to the sidebar (or press ×) to unrank them.</p>
+    </div>
+    <div id="save-status" role="status" aria-live="polite"></div>
+</div>
+{% if tier_data.error %}
+<div class="tl-error" role="alert">Couldn’t load Tier List data. Check the dashboard logs, then reload the page.</div>
+{% endif %}
+<div class="tier-toolbar">
+    <select id="list-select" aria-label="Tier list"></select>
+    <button type="button" class="tl-btn" id="list-new">New list</button>
+    <button type="button" class="tl-btn" id="list-rename">Rename</button>
+    <button type="button" class="tl-btn tl-btn-danger" id="list-delete">Delete</button>
+    <form id="list-name-form" class="tier-name-form" hidden>
+        <input type="text" id="list-name" maxlength="80" placeholder="Tier list name" aria-label="Tier list name" autocomplete="off" required>
+        <button type="submit" class="tl-btn tl-btn-primary" id="list-name-submit">Create</button>
+        <button type="button" class="tl-btn" id="list-name-cancel">Cancel</button>
+    </form>
+</div>
+<div class="tl-layout">
+    {% with sidebar_heading="Unranked" %}{% include "_member_sidebar.html" %}{% endwith %}
+    <div class="tier-board" id="board"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<div id="tier-data" data-tiers='{{ tier_data | tojson }}' hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"
+        integrity="sha384-HZZ/fukV+9G8gwTNjN7zQDG0Sp7MsZy5DDN6VfY3Be7V9dvQpEpR2jF2HlyFUUjU"
+        crossorigin="anonymous"></script>
+<script src="/static/member-sidebar.js"></script>
+<script src="/static/tier_list.js"></script>
+{% endblock %}

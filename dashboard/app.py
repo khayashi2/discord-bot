@@ -11,8 +11,15 @@ from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -36,6 +43,9 @@ from dashboard.queries import (
     get_profanity_leaderboard,
     get_reaction_time_kings,
     get_sentiment_trend,
+    get_sidebar_members,
+    get_tier_list,
+    get_tier_lists,
     get_timeline_start_year,
     get_top_brainrot_terms,
     get_top_users,
@@ -54,8 +64,16 @@ from dashboard.queries import (
     get_word_cloud_data,
 )
 from db.database import async_session
-from db.models import Member, YearStatusValue
-from db.operations import clear_year_status, set_year_status
+from db.models import TIERS, Member, TierList, TierValue, YearStatusValue
+from db.operations import (
+    clear_year_status,
+    count_rankable_members,
+    create_tier_list,
+    delete_tier_list,
+    rename_tier_list,
+    replace_tier_placements,
+    set_year_status,
+)
 
 _BASE = Path(__file__).parent
 
@@ -331,6 +349,147 @@ async def delete_year_status(member_id: MemberIdPath, year: YearPath) -> Respons
         await clear_year_status(session, member_id, year)
         await session.commit()
     return Response(status_code=204)
+
+
+# ---- Tier List ---------------------------------------------------------------
+
+ListIdPath = Annotated[int, PathParam(ge=1, le=2**31 - 1)]
+MemberIdStr = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,18}$")]
+
+# Each placement is 4 bind parameters in one INSERT; 5,000 keeps a full replace
+# well under asyncpg's 32,767-parameter limit.
+MAX_PLACEMENTS = 5000
+
+
+class TierListNameBody(BaseModel):
+    """Request body for creating or renaming a Tier List."""
+
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: object) -> object:
+        """Strip whitespace before the length check, so blank names fail."""
+        return value.strip() if isinstance(value, str) else value
+
+
+class TierPlacementsBody(BaseModel):
+    """Every placement on a Tier List: Tier -> Member IDs, best-ranked first.
+
+    IDs are strings because snowflakes exceed JavaScript's safe integer range.
+    Tiers left out are empty; Members not listed are Unranked.
+    """
+
+    tiers: dict[TierValue, list[MemberIdStr]]
+
+    @model_validator(mode="after")
+    def _check_ids(self) -> "TierPlacementsBody":
+        """Reject duplicate, out-of-range or too many Member IDs."""
+        ids = [member_id for ids in self.tiers.values() for member_id in ids]
+        if len(ids) > MAX_PLACEMENTS:
+            raise ValueError(f"At most {MAX_PLACEMENTS} placements")
+        if len(set(ids)) != len(ids):
+            raise ValueError("A Member can be in only one Tier")
+        if any(int(member_id) > 2**63 - 1 for member_id in ids):
+            raise ValueError("Member ID out of range")
+        return self
+
+
+_NAME_TAKEN = "A tier list with that name already exists"
+
+
+async def _require_tier_list(
+    session: AsyncSession, list_id: int, lock: bool = False
+) -> None:
+    """Raise 404 unless the Tier List exists; optionally lock its row."""
+    stmt = select(TierList.id).where(TierList.id == list_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    if (await session.execute(stmt)).first() is None:
+        raise HTTPException(status_code=404, detail="Tier list not found")
+
+
+@app.get("/tier-list", response_class=HTMLResponse)
+async def tier_list_page(request: Request) -> HTMLResponse:
+    """Render the Tier List page."""
+    data = {"members": [], "lists": [], "tiers": list(TIERS)}
+    try:
+        async with async_session() as session:
+            data["members"] = await get_sidebar_members(session)
+            data["lists"] = await get_tier_lists(session)
+    except Exception:
+        logger.exception("Failed to load tier list data")
+        data = {"members": [], "lists": [], "tiers": list(TIERS), "error": True}
+
+    return templates.TemplateResponse(
+        request=request,
+        name="tier_list.html",
+        context={"title": "Tier List", "tier_data": data},
+    )
+
+
+@app.post("/api/tier-lists", status_code=201)
+async def post_tier_list(body: TierListNameBody) -> dict:
+    """Create an empty Tier List."""
+    async with async_session() as session:
+        try:
+            list_id = await create_tier_list(session, body.name)
+            await session.commit()
+        except IntegrityError:
+            raise HTTPException(status_code=409, detail=_NAME_TAKEN) from None
+    return {"id": list_id, "name": body.name}
+
+
+@app.get("/api/tier-lists/{list_id}")
+async def get_tier_list_api(list_id: ListIdPath) -> dict:
+    """Return a Tier List with its placements."""
+    async with async_session() as session:
+        tier_list = await get_tier_list(session, list_id)
+    if tier_list is None:
+        raise HTTPException(status_code=404, detail="Tier list not found")
+    return tier_list
+
+
+@app.patch("/api/tier-lists/{list_id}")
+async def patch_tier_list(list_id: ListIdPath, body: TierListNameBody) -> dict:
+    """Rename a Tier List."""
+    async with async_session() as session:
+        try:
+            found = await rename_tier_list(session, list_id, body.name)
+            await session.commit()
+        except IntegrityError:
+            raise HTTPException(status_code=409, detail=_NAME_TAKEN) from None
+    if not found:
+        raise HTTPException(status_code=404, detail="Tier list not found")
+    return {"id": list_id, "name": body.name}
+
+
+@app.delete("/api/tier-lists/{list_id}", status_code=204)
+async def delete_tier_list_api(list_id: ListIdPath) -> Response:
+    """Delete a Tier List and its placements (idempotent)."""
+    async with async_session() as session:
+        await delete_tier_list(session, list_id)
+        await session.commit()
+    return Response(status_code=204)
+
+
+@app.put("/api/tier-lists/{list_id}/placements")
+async def put_tier_placements(list_id: ListIdPath, body: TierPlacementsBody) -> dict:
+    """Replace every placement on a Tier List."""
+    tiers = {tier: [int(i) for i in body.tiers.get(tier, [])] for tier in TIERS}
+    member_ids = [member_id for ids in tiers.values() for member_id in ids]
+    async with async_session() as session:
+        # Lock the list so two saves can't interleave their delete + insert.
+        await _require_tier_list(session, list_id, lock=True)
+        known = await count_rankable_members(session, member_ids) if member_ids else 0
+        if known != len(member_ids):
+            raise HTTPException(status_code=422, detail="Unknown Member in placements")
+        await replace_tier_placements(session, list_id, tiers)
+        await session.commit()
+    return {
+        "id": list_id,
+        "tiers": {tier: [str(i) for i in ids] for tier, ids in tiers.items()},
+    }
 
 
 @app.get("/health")

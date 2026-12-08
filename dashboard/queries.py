@@ -13,7 +13,15 @@ from sqlalchemy import exists, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
-from db.models import Channel, Member, Message, YearStatus
+from db.models import (
+    TIERS,
+    Channel,
+    Member,
+    Message,
+    TierList,
+    TierPlacement,
+    YearStatus,
+)
 
 # Simple keyword sets for sentiment analysis
 POSITIVE_WORDS = frozenset(
@@ -1724,8 +1732,10 @@ async def _member_message_activity(
     return first_seen, message_counts
 
 
-def build_timeline_members(rows, first_seen: dict[int, datetime]) -> list[dict]:
-    """Turn Member rows into sidebar entries, sorted by group year then date.
+def build_sidebar_members(rows, first_seen: dict[int, datetime]) -> list[dict]:
+    """Turn Member rows into Member sidebar entries, sorted by group year then date.
+
+    Shared by the Member Timeline and Tier List pages.
 
     Members are grouped by Join Date year, or by first-seen year when the Join
     Date is unknown; Members with neither go last under "Unknown".
@@ -1783,13 +1793,9 @@ async def _all_year_statuses(session: AsyncSession) -> list[dict]:
     ]
 
 
-async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
-    """Return everything the Member Timeline page needs as plain data.
-
-    Member IDs are strings because Discord snowflakes exceed JavaScript's
-    Number.MAX_SAFE_INTEGER. Years are UTC calendar years.
-    """
-    member_rows = (
+async def _human_member_rows(session: AsyncSession) -> list:
+    """Return the columns the Member sidebar needs for every human Member."""
+    return (
         await session.execute(
             select(
                 Member.id,
@@ -1801,12 +1807,71 @@ async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
             ).where(Member.is_bot.is_(False))
         )
     ).all()
+
+
+async def get_sidebar_members(session: AsyncSession) -> list[dict]:
+    """Return every human Member as a sidebar entry (see build_sidebar_members)."""
+    first_seen_stmt = (
+        select(Message.author_id, func.min(Message.created_at))
+        .join(Member, Member.id == Message.author_id)
+        .where(Member.is_bot.is_(False))
+        .group_by(Message.author_id)
+    )
+    first_seen = dict((await session.execute(first_seen_stmt)).all())
+    return build_sidebar_members(await _human_member_rows(session), first_seen)
+
+
+async def get_member_timeline(session: AsyncSession, guild_id: int) -> dict:
+    """Return everything the Member Timeline page needs as plain data.
+
+    Member IDs are strings because Discord snowflakes exceed JavaScript's
+    Number.MAX_SAFE_INTEGER. Years are UTC calendar years.
+    """
+    member_rows = await _human_member_rows(session)
     first_seen, message_counts = await _member_message_activity(session)
     start_year = await get_timeline_start_year(session, guild_id)
 
     return {
         "years": list(range(start_year, datetime.now(UTC).year + 1)),
-        "members": build_timeline_members(member_rows, first_seen),
+        "members": build_sidebar_members(member_rows, first_seen),
         "statuses": await _all_year_statuses(session),
         "message_counts": message_counts,
     }
+
+
+async def get_tier_lists(session: AsyncSession) -> list[dict]:
+    """Return every Tier List as ``{"id", "name"}``, oldest first."""
+    rows = (
+        await session.execute(
+            select(TierList.id, TierList.name).order_by(
+                TierList.created_at, TierList.id
+            )
+        )
+    ).all()
+    return [{"id": r.id, "name": r.name} for r in rows]
+
+
+async def get_tier_list(session: AsyncSession, list_id: int) -> dict | None:
+    """Return one Tier List with its placements, or None if it does not exist.
+
+    ``tiers`` maps every Tier (S first) to Member IDs as strings, best-ranked
+    first. Members on no Tier are Unranked.
+    """
+    tier_list = (
+        await session.execute(
+            select(TierList.id, TierList.name).where(TierList.id == list_id)
+        )
+    ).first()
+    if tier_list is None:
+        return None
+    rows = (
+        await session.execute(
+            select(TierPlacement.tier, TierPlacement.member_id)
+            .where(TierPlacement.tier_list_id == list_id)
+            .order_by(TierPlacement.tier, TierPlacement.position)
+        )
+    ).all()
+    tiers: dict[str, list[str]] = {tier: [] for tier in TIERS}
+    for tier, member_id in rows:
+        tiers[tier].append(str(member_id))
+    return {"id": tier_list.id, "name": tier_list.name, "tiers": tiers}
