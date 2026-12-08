@@ -1,7 +1,7 @@
 /**
  * Shared pieces for the Member drag-and-drop pages (Member Timeline, Tier List):
  * the Member sidebar (search, filter, Join Date year groups), Member cards, the
- * save-status indicator and an ordered, rollback-aware saver.
+ * save-status indicator, an ordered, rollback-aware saver and Export PDF.
  *
  * All DOM is built with createElement/textContent because names are
  * user-controlled.
@@ -24,6 +24,21 @@ window.MemberSidebar = (function () {
         });
     }
 
+    /**
+     * Discord avatar URLs are stored at size=1024, but cards show them at
+     * 32-48px: ask the CDN for 128px (sharp on 2x screens and in Export PDF,
+     * and it keeps a PDF of a full tier list small).
+     */
+    function avatarSrc(url) {
+        try {
+            var u = new URL(url);
+            if (u.hostname === "cdn.discordapp.com") u.searchParams.set("size", "128");
+            return u.toString();
+        } catch (e) {
+            return url;
+        }
+    }
+
     function buildAvatar(m) {
         function fallback() {
             // Array.from splits by code point, so an emoji stays whole.
@@ -34,7 +49,7 @@ window.MemberSidebar = (function () {
         img.alt = "";
         img.loading = "lazy";
         img.referrerPolicy = "no-referrer";
-        img.src = m.avatar_url;
+        img.src = avatarSrc(m.avatar_url);
         img.addEventListener("error", function () {
             img.replaceWith(fallback());
         });
@@ -233,6 +248,80 @@ window.MemberSidebar = (function () {
         };
     }
 
+    /** Today as YYYY-MM-DD in local time, for export file names. */
+    function localIsoDate() {
+        var d = new Date();
+        return [
+            d.getFullYear(),
+            String(d.getMonth() + 1).padStart(2, "0"),
+            String(d.getDate()).padStart(2, "0"),
+        ].join("-");
+    }
+
+    /**
+     * Resolve once every image under `root` has loaded or failed, or after
+     * `timeoutMs`. Avatars are lazy-loaded, so off-screen ones would otherwise
+     * print blank.
+     */
+    function loadImages(root, timeoutMs) {
+        var waits = [];
+        root.querySelectorAll("img").forEach(function (img) {
+            img.loading = "eager";
+            if (img.complete) return;
+            waits.push(
+                new Promise(function (resolve) {
+                    img.addEventListener("load", resolve, { once: true });
+                    img.addEventListener("error", resolve, { once: true });
+                })
+            );
+        });
+        return Promise.race([
+            Promise.all(waits),
+            new Promise(function (resolve) {
+                setTimeout(resolve, timeoutMs);
+            }),
+        ]);
+    }
+
+    /**
+     * Export PDF: `button` opens the browser's print dialog ("Save as PDF"),
+     * styled by the print rules in member-board.css. `getSubtitle()` returns
+     * what is being exported (e.g. the tier list name, or ""); it goes in the
+     * print heading (#print-meta) and, with the page heading and today's
+     * date, in document.title, which browsers use as the suggested file name.
+     * Ctrl/Cmd+P gets the same heading through `beforeprint`.
+     */
+    function bindPdfExport(button, root, getSubtitle) {
+        var metaEl = document.getElementById("print-meta");
+        var heading = document.querySelector(".tl-header h2").textContent;
+        var pageTitle = document.title;
+        var busy = false;
+
+        function prepare() {
+            var subtitle = getSubtitle();
+            var today = new Date().toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+            });
+            metaEl.textContent = (subtitle ? subtitle + " · " : "") + "Exported " + today;
+            document.title = [heading, subtitle, localIsoDate()].filter(Boolean).join(" - ");
+        }
+
+        window.addEventListener("beforeprint", prepare);
+        window.addEventListener("afterprint", function () {
+            document.title = pageTitle;
+        });
+        button.addEventListener("click", function () {
+            if (busy) return;
+            busy = true;
+            loadImages(root, 5000).then(function () {
+                busy = false;
+                window.print();
+            });
+        });
+    }
+
     /** fetch() that resolves to parsed JSON (or null) and rejects on HTTP errors. */
     function fetchJson(url, options) {
         return fetch(url, options).then(function (resp) {
@@ -263,5 +352,6 @@ window.MemberSidebar = (function () {
         createSaveStatus: createSaveStatus,
         createSaver: createSaver,
         fetchJson: fetchJson,
+        bindPdfExport: bindPdfExport,
     };
 })();

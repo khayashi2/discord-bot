@@ -1,5 +1,6 @@
 /* Shared layout for Member drag-and-drop pages (Member Timeline, Tier List):
-   page header, save status, Member sidebar and Member cards. */
+   page header, save status, buttons, Member sidebar, Member cards and the
+   print layout used by Export PDF. */
 .tl-header {
     display: flex;
     justify-content: space-between;
@@ -16,6 +17,19 @@
     min-height: 1.2em;
 }
 #save-status.error { color: var(--accent); font-weight: 600; }
+.tl-header-actions { display: flex; align-items: center; gap: 0.75rem; }
+.tl-btn {
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 0.45rem 0.85rem;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+.tl-btn:hover:not(:disabled) { border-color: var(--accent); }
+.tl-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.tl-btn-primary { background: var(--accent); border-color: var(--accent); }
 .tl-error {
     background: rgba(233, 69, 96, 0.15);
     border: 1px solid var(--accent);
@@ -128,4 +142,41 @@
 @media (max-width: 800px) {
     .tl-layout { grid-template-columns: minmax(0, 1fr); }
     #sidebar-groups { max-height: 45vh; }
+}
+
+/* ---- Export PDF ------------------------------------------------------------
+   Export PDF opens the browser's print dialog ("Save as PDF"); Ctrl/Cmd+P gets
+   the same layout. Light colours for paper; the interactive chrome (nav,
+   sidebar, toolbars, buttons) is hidden. Pages add their own board rules. */
+.print-only { display: none; }
+@media print {
+    :root {
+        --bg-primary: #fff;
+        --bg-secondary: #f1f2f6;
+        --bg-card: #fff;
+        --text-primary: #15172b;
+        --text-secondary: #5a5e73;
+    }
+    body {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+    nav,
+    .tl-sidebar,
+    .tl-help,
+    .no-print,
+    #save-status,
+    .card-remove { display: none !important; }
+    .print-only { display: block; }
+    .container { max-width: none; margin: 0; padding: 0; }
+    .tl-header { margin-bottom: 0.75rem; }
+    .print-meta { color: var(--text-secondary); font-size: 0.85rem; }
+    .tl-layout { display: block; }
+    .member-card {
+        break-inside: avoid;
+        border-color: #d6d8e1;
+        cursor: auto;
+    }
+    .member-name { white-space: normal; overflow-wrap: anywhere; }
+    .avatar-fallback { background: #e3e5ec; }
 }

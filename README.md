@@ -34,8 +34,8 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 - **Message Sentiment Trend** — a dual-line chart tracking daily positive and negative keyword hits, with a disclaimer that it's keyword-based, not AI-powered
 - **Catchphrase Lifespans** — automatically detects multi-word phrases (2-4 word n-grams) that spike in usage across multiple users, tracks their lifecycle (rising, peaked, or dead), and shows weekly usage timelines. Available on both the landing page and user stats page via Custom View
 - **Brainrot / Meme Leaderboard** — ranks users by brainrot vocabulary usage (skibidi, rizz, sigma, no cap, etc.) using a configurable word list (`config/brainrot.txt`), plus copypasta detection for repeated messages. Three Custom View visualizations on the landing page (leaderboard, top terms, trend over time) and per-user brainrot stats on the user page
-- **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens
-- **Tier List** — a `/tier-list` page for ranking Members into S, A, B, C, D, E and F tiers, using the same Member sidebar as the Member Timeline. Create as many named Tier Lists as you like ("Funniest", "Best gamer", …), drag Members into a tier, reorder them within it (leftmost ranks highest), move them between tiers, or drag them back to unrank. Saved for everyone, works on touch screens
+- **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens. **Export PDF** saves a landscape printout of every year that has a Year Status, with full notes
+- **Tier List** — a `/tier-list` page for ranking Members into S, A, B, C, D, E and F tiers, using the same Member sidebar as the Member Timeline. Create as many named Tier Lists as you like ("Funniest", "Best gamer", …), drag Members into a tier, reorder them within it (leftmost ranks highest), move them between tiers, or drag them back to unrank. Saved for everyone, works on touch screens. **Export PDF** saves the selected list as a printout in its tier colours
 
 ## Getting Started
 
@@ -183,8 +183,8 @@ The Docker image runs the dashboard by default and listens on the platform's `PO
 │       ├── user.js       # User stats client-side rendering
 │       ├── members.js    # Member Timeline board (SortableJS)
 │       ├── tier_list.js  # Tier List board (SortableJS)
-│       ├── member-sidebar.js  # Shared sidebar, cards, save status & saver
-│       └── member-board.css   # Shared layout for the drag-and-drop pages
+│       ├── member-sidebar.js  # Shared sidebar, cards, save status, saver & Export PDF
+│       └── member-board.css   # Shared layout and print (Export PDF) styles for the drag-and-drop pages
 ├── db/                   # Database layer
 │   ├── models.py         # SQLAlchemy ORM models
 │   ├── database.py       # Async engine & session
@@ -442,6 +442,18 @@ This section documents the "why" behind key decisions — useful context if you'
 - **Validated on the server.** Tier names come from one `Literal` (`TierValue`), member IDs must be strings of digits that fit `BIGINT`, a Member can't appear twice, every ID must be a human Member (checked with one `= ANY(array)` parameter), and a list holds at most 5,000 placements, which keeps the single `INSERT` under asyncpg's 32,767-parameter limit.
 
 **Consider:** Like the Member Timeline, there is no authentication and no live sync: the last save wins and another open tab won't update until it reloads. Departed Members can still be ranked (they're tagged "Left"), and bots can't be.
+
+### Export PDF (Member Timeline & Tier List)
+
+**What:** Both drag-and-drop pages have an **Export PDF** button. It opens the browser's print dialog, where "Save as PDF" writes the file. A print stylesheet turns the page into a clean printout: light colours, no navigation, sidebar, toolbar or × buttons, and a heading with what was exported and the date. The Tier List prints all seven tiers in their colours; the Member Timeline prints in landscape, wraps its year columns into rows instead of scrolling sideways, skips years with no Year Status, hides the "Add a note…" placeholders and shows notes in full.
+
+**Why:**
+- **The browser already has a PDF engine.** Printing to PDF keeps the text real (selectable, searchable, sharp at any zoom) and needs no new dependency. Server-side generation (WeasyPrint, ReportLab) would mean a second copy of each layout in Python plus fetching avatars on the server; a client-side screenshot library (html2canvas + jsPDF) produces a blurry image and runs into cross-origin limits on Discord's avatar images.
+- **One layout, two outputs.** The print rules live next to the screen rules (`@media print` in `member-board.css` and each page's template), so a change to a card shows up on screen and in the PDF together. Ctrl/Cmd+P gives the same result as the button.
+- **A sensible file name.** Before printing, `document.title` is set to e.g. "Tier List - Funniest - 2026-12-07", which browsers suggest as the PDF's file name, then restored afterwards.
+- **No blank avatars.** Avatars are lazy-loaded, so off-screen ones may not have loaded yet. The button switches them to eager loading and waits (up to 5 seconds) before opening the dialog. Cards also request 128px avatars instead of Discord's default 1024px, which cut a small tier list's PDF from 3.6 MB to about 350 KB.
+
+**Consider:** It's one extra click in the print dialog rather than a direct download, and the exact output depends a little on the browser (tested in Chrome). The stylesheet asks for background colours with `print-color-adjust: exact`; if a browser still prints the tiers without colour, tick "Background graphics" in its print settings.
 
 ### Async Database Access
 

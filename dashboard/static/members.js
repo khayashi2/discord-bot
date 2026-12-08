@@ -166,7 +166,7 @@
         );
         var note = el("div", "member-note", entry.note || "Add a note…");
         if (entry.note) card.title = entry.note;
-        else note.style.opacity = "0.6";
+        else note.classList.add("note-empty");
         main.appendChild(note);
         card.appendChild(main);
 
@@ -205,6 +205,7 @@
 
         state.years.forEach(function (year) {
             var col = el("section", "year-col");
+            var placed = 0;
             var h = el("h3", null, String(year) + " ");
             h.appendChild(el("span", null, "· " + (joined[year] || 0).toLocaleString() + " joined"));
             col.appendChild(h);
@@ -225,9 +226,12 @@
                 members.forEach(function (m) {
                     list.appendChild(buildBoardCard(m, year, st.key));
                 });
+                placed += members.length;
                 zone.appendChild(list);
                 col.appendChild(zone);
             });
+            // Hidden from Export PDF: a year nobody has a Year Status in.
+            if (!placed) col.classList.add("year-empty");
             boardEl.appendChild(col);
         });
     }
@@ -317,6 +321,9 @@
     }
 
     MS.bindControls(searchEl, filterEl, render);
+    MS.bindPdfExport(document.getElementById("export-pdf"), boardEl, function () {
+        return "";
+    });
     render();
     // Show the newest years first on load.
     boardEl.scrollLeft = boardEl.scrollWidth;
