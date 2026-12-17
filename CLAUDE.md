@@ -309,7 +309,7 @@ The `/tier-list` page ranks Members into fixed Tiers (S best … F worst) on any
 
 ### 2026 Wrapped Slideshow & Enriched Backfill
 
-The `/wrapped` page (`GET /wrapped`, `GET /api/wrapped/{year}`, `GET /api/wrapped/{year}/member/{member_id}`) provides an interactive story slideshow for both server-wide and personal year-in-review recaps, computed in `dashboard/wrapped.py`. Key choices:
+The `/wrapped` page (`GET /wrapped`, `GET /api/wrapped/{year}`, `GET /api/wrapped/{year}/member/{member_id}`, plus PNG poster exports `GET /wrapped/{year}/export.png` and `GET /wrapped/{year}/member/{member_id}/export.png`) provides an interactive story slideshow and shareable dark-mode PNG posters for both server-wide and personal year-in-review recaps, computed in `dashboard/wrapped.py`. Key choices:
 
 - **Enriched schema (migration 006)** — adds `channels.parent_id` (threads/forum posts), `messages` columns (`reply_to_message_id`, `reply_to_author_id`, `attachment_count`, `mention_count`, `reaction_count`), plus `message_reactions` and `message_mentions`. `insert_message()` now uses `ON CONFLICT (id) DO UPDATE` so re-running `scripts/backfill.py` enriches already-stored messages idempotently; `backfill_reply_authors()` resolves missing reply authors in one SQL `UPDATE ... FROM` pass after backfill.
 - **Zero extra API calls for reactions/mentions** — `channel.history()` already includes aggregated `message.reactions` and `message.mentions`, so storing `(message_id, emoji, count)` avoids per-message reactor pagination rate limits. `scripts/backfill.py` also collects active + archived threads across text and forum channels and supports `--year YYYY` (US/Pacific bounds) and `--no-threads`.

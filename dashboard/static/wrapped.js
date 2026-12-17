@@ -668,7 +668,8 @@ function buildServerSlides(data) {
                     </div>
                 </div>
                 <div class="recap-actions">
-                    <button type="button" class="wrapped-btn" data-copy-summary="server">📋 Copy Discord Summary</button>
+                    <button type="button" class="wrapped-btn" data-export-png>⬇ Download PNG</button>
+                    <button type="button" class="wrapped-btn wrapped-btn-ghost" data-copy-summary="server">📋 Copy Discord Summary</button>
                     <button type="button" class="wrapped-btn wrapped-btn-ghost" data-switch-personal>🎁 View Personal Wrapped</button>
                 </div>
             </div>
@@ -1070,7 +1071,8 @@ function buildMemberSlides(data) {
                     </div>
                 </div>
                 <div class="recap-actions">
-                    <button type="button" class="wrapped-btn" data-copy-summary="member">📋 Copy Discord Summary</button>
+                    <button type="button" class="wrapped-btn" data-export-png>⬇ Download PNG</button>
+                    <button type="button" class="wrapped-btn wrapped-btn-ghost" data-copy-summary="member">📋 Copy Discord Summary</button>
                     <button type="button" class="wrapped-btn wrapped-btn-ghost" data-copy-link>🔗 Copy Link</button>
                     <button type="button" class="wrapped-btn wrapped-btn-ghost" data-switch-server>🌐 Server Wrapped</button>
                 </div>
@@ -1125,6 +1127,10 @@ function wireSlideActions(container) {
 
     container.querySelectorAll("[data-switch-server]").forEach((btn) => {
         btn.addEventListener("click", () => setScope("server"));
+    });
+
+    container.querySelectorAll("[data-export-png]").forEach((btn) => {
+        btn.addEventListener("click", () => exportWrappedPng(btn));
     });
 
     container.querySelectorAll("[data-copy-summary]").forEach((btn) => {
@@ -1258,7 +1264,102 @@ function showPanel(panelId) {
     }
 }
 
+function setExportStatus(message) {
+    const box = document.getElementById("wrapped-export-status");
+    if (!box) return;
+    if (!message) {
+        box.hidden = true;
+        box.textContent = "";
+    } else {
+        box.textContent = message;
+        box.hidden = false;
+    }
+}
+
+function updateExportButton() {
+    const btn = document.getElementById("wrapped-export-png-btn");
+    if (!btn) return;
+    const ready = Boolean(state.data) && (state.scope === "server" || Boolean(state.memberId));
+    btn.disabled = !ready || state.exportBusy;
+}
+
+function filenameFromDisposition(header, fallback) {
+    if (!header) return fallback;
+    const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(header);
+    if (utf8Match) {
+        try {
+            return decodeURIComponent(utf8Match[1]);
+        } catch (_) {
+            /* fall through */
+        }
+    }
+    const plainMatch = /filename="([^"]+)"/i.exec(header);
+    return plainMatch ? plainMatch[1] : fallback;
+}
+
+async function exportWrappedPng(triggerBtn) {
+    if (state.exportBusy || !state.data) return;
+    if (state.scope === "member" && !state.memberId) return;
+
+    const toolbarBtn = document.getElementById("wrapped-export-png-btn");
+    const activeBtn = triggerBtn || toolbarBtn;
+    const origText = activeBtn ? activeBtn.textContent : "";
+
+    state.exportBusy = true;
+    setExportStatus("");
+    updateExportButton();
+    if (activeBtn) {
+        activeBtn.disabled = true;
+        activeBtn.textContent = "Rendering PNG…";
+    }
+
+    const url =
+        state.scope === "server"
+            ? `/wrapped/${state.year}/export.png`
+            : `/wrapped/${state.year}/member/${encodeURIComponent(state.memberId)}/export.png`;
+    const fallbackName =
+        state.scope === "server"
+            ? `Server Wrapped - ${state.year}.png`
+            : `Wrapped - ${state.year}.png`;
+
+    try {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+            let detail = `HTTP ${resp.status}`;
+            try {
+                const body = await resp.json();
+                if (typeof body.detail === "string") detail = body.detail;
+            } catch (_) {
+                /* non-JSON error */
+            }
+            throw new Error(detail);
+        }
+        const blob = await resp.blob();
+        const filename = filenameFromDisposition(
+            resp.headers.get("content-disposition"),
+            fallbackName
+        );
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    } catch (err) {
+        setExportStatus(`Couldn't export PNG: ${err.message}`);
+    } finally {
+        state.exportBusy = false;
+        if (activeBtn) {
+            activeBtn.textContent = origText;
+            activeBtn.disabled = false;
+        }
+        updateExportButton();
+    }
+}
+
 function renderCurrentView() {
+    updateExportButton();
     if (!state.data) return;
     if (state.viewMode === "grid") {
         showPanel("wrapped-grid");
@@ -1272,16 +1373,20 @@ function renderCurrentView() {
 async function loadWrapped() {
     stopAutoplay();
     destroyCharts();
+    setExportStatus("");
     syncUrl();
 
     if (state.scope === "member" && !state.memberId) {
         state.data = null;
         state.slides = [];
+        updateExportButton();
         showPanel("wrapped-pick-member");
         return;
     }
 
     const token = ++state.loadToken;
+    state.data = null;
+    updateExportButton();
     showPanel("wrapped-loading");
 
     const endpoint =
@@ -1390,7 +1495,11 @@ function initWrapped() {
         });
     });
 
-    // Prev / Next / Autoplay / Replay / Retry
+    // Prev / Next / Autoplay / Replay / Retry / Export PNG
+    const exportToolbarBtn = document.getElementById("wrapped-export-png-btn");
+    if (exportToolbarBtn) {
+        exportToolbarBtn.addEventListener("click", () => exportWrappedPng(exportToolbarBtn));
+    }
     document
         .getElementById("wrapped-prev-btn")
         .addEventListener("click", () => goToSlide(state.currentIndex - 1));

@@ -1,0 +1,260 @@
+{# Shared dark-mode poster layout for Server & Personal Wrapped PNG exports.
+   Rendered by WeasyPrint -> pypdfium2 and cropped just below #export-end.
+   Everything is inline; only data: URIs are allowed. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>{{ title }}</title>
+<style>
+    @page { size: 7.5in 200in; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+        background: #0f1123;
+        color: #f4f6ff;
+        /* Don't name "Noto Color Emoji" here: it contains 0-9 keycaps. */
+        font-family: "DejaVu Sans", "Noto Sans CJK JP", sans-serif;
+        font-size: 9.5pt;
+        line-height: 1.4;
+    }
+    body { padding: {{ image_padding }}px; }
+
+    .poster {
+        background: linear-gradient(155deg, #1b1538 0%, #11182f 48%, #0d1324 100%);
+        border: 1.2pt solid rgba(255, 255, 255, 0.14);
+        border-radius: 16pt;
+        padding: 20pt 20pt 16pt;
+    }
+
+    /* Hero Banner */
+    .hero {
+        background: linear-gradient(135deg, #e94560 0%, #7c3aed 60%, #1d4ed8 100%);
+        border-radius: 12pt;
+        padding: 16pt 18pt;
+        margin-bottom: 12pt;
+    }
+    .hero-table { width: 100%; border-collapse: collapse; }
+    .hero-kicker {
+        display: inline-block;
+        font-size: 7.5pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 1.2pt;
+        background: rgba(0, 0, 0, 0.28);
+        color: #fff;
+        padding: 2.5pt 8pt;
+        border-radius: 99pt;
+        margin-bottom: 6pt;
+    }
+    .hero-title {
+        font-size: 20pt;
+        font-weight: 800;
+        color: #ffffff;
+        line-height: 1.12;
+    }
+    .hero-sub {
+        font-size: 9pt;
+        color: rgba(255, 255, 255, 0.88);
+        margin-top: 4pt;
+    }
+    .hero-year {
+        font-size: 32pt;
+        font-weight: 800;
+        color: rgba(255, 255, 255, 0.92);
+        text-align: right;
+        line-height: 1;
+    }
+
+    /* Badges */
+    .badge-row { margin-top: 8pt; }
+    .badge {
+        display: inline-block;
+        background: rgba(0, 0, 0, 0.28);
+        border: 0.75pt solid rgba(255, 255, 255, 0.25);
+        color: #fff;
+        font-size: 7.5pt;
+        font-weight: 700;
+        padding: 2.5pt 7pt;
+        border-radius: 99pt;
+        margin: 2pt 3pt 0 0;
+    }
+    .delta-up { color: #6ee7b7; }
+    .delta-down { color: #fda4af; }
+
+    /* Sections & Cards */
+    .section {
+        background: rgba(255, 255, 255, 0.045);
+        border: 0.75pt solid rgba(255, 255, 255, 0.1);
+        border-radius: 10pt;
+        padding: 11pt 13pt;
+        margin-bottom: 10pt;
+        break-inside: avoid;
+    }
+    .section-title {
+        font-size: 8pt;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 1pt;
+        color: #f472b6;
+        margin-bottom: 7pt;
+    }
+
+    /* Metric Grid (table for rock-solid WeasyPrint alignment) */
+    table.kpi-grid { width: 100%; border-collapse: separate; border-spacing: 6pt 0; margin: 0 -6pt; }
+    td.kpi {
+        background: rgba(0, 0, 0, 0.28);
+        border: 0.75pt solid rgba(255, 255, 255, 0.1);
+        border-radius: 8pt;
+        padding: 8pt 9pt;
+        vertical-align: top;
+        width: 25%;
+    }
+    .kpi-val { font-size: 14pt; font-weight: 800; color: #fff; line-height: 1.15; }
+    .kpi-label { font-size: 7.2pt; color: #a5b0d6; margin-top: 2pt; }
+    .kpi-sub { font-size: 6.8pt; color: #808cb8; margin-top: 1.5pt; }
+
+    /* Two-column layout */
+    table.two-col { width: 100%; border-collapse: separate; border-spacing: 8pt 0; margin: 0 -8pt; }
+    td.col { width: 50%; vertical-align: top; }
+
+    /* Pure CSS 12-Month Bar Chart */
+    table.month-chart { width: 100%; border-collapse: collapse; margin-top: 4pt; }
+    td.month-col {
+        width: 8.33%;
+        vertical-align: bottom;
+        text-align: center;
+        padding: 0 2pt;
+    }
+    .month-bar-wrap { height: 52pt; position: relative; }
+    .month-bar {
+        position: absolute;
+        bottom: 0;
+        left: 15%;
+        right: 15%;
+        background: rgba(255, 255, 255, 0.42);
+        border-radius: 3pt 3pt 0 0;
+    }
+    .month-bar.peak { background: #fde047; }
+    .month-lbl { font-size: 6.5pt; color: #a5b0d6; margin-top: 3pt; }
+
+    /* Horizontal Ranked Bars */
+    .rank-row { margin-bottom: 6pt; }
+    .rank-row:last-child { margin-bottom: 0; }
+    table.rank-head { width: 100%; border-collapse: collapse; margin-bottom: 2.5pt; }
+    .rank-name { font-size: 8.5pt; font-weight: 700; color: #fff; }
+    .rank-meta { font-size: 7.5pt; color: #b5c0e4; text-align: right; white-space: nowrap; }
+    .bar-track { height: 5pt; background: rgba(255, 255, 255, 0.12); border-radius: 99pt; overflow: hidden; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, #fde047, #f472b6); border-radius: 99pt; }
+
+    /* Avatars */
+    .avatar-sm, .avatar-sm-fb {
+        width: 18pt;
+        height: 18pt;
+        border-radius: 50%;
+        vertical-align: middle;
+        margin-right: 4pt;
+    }
+    .avatar-sm-fb {
+        display: inline-block;
+        background: #334155;
+        color: #fff;
+        font-size: 7.5pt;
+        font-weight: 700;
+        text-align: center;
+        line-height: 18pt;
+    }
+    .avatar-lg, .avatar-lg-fb {
+        width: 52pt;
+        height: 52pt;
+        border-radius: 50%;
+        border: 2pt solid rgba(255, 255, 255, 0.75);
+    }
+    .avatar-lg-fb {
+        display: inline-block;
+        background: #1e293b;
+        color: #fff;
+        font-size: 20pt;
+        font-weight: 800;
+        text-align: center;
+        line-height: 48pt;
+    }
+
+    /* Pill tags */
+    .pill {
+        display: inline-block;
+        background: rgba(0, 0, 0, 0.3);
+        border: 0.75pt solid rgba(255, 255, 255, 0.14);
+        color: #fff;
+        border-radius: 99pt;
+        padding: 2pt 6.5pt;
+        font-size: 7.6pt;
+        font-weight: 700;
+        margin: 0 3pt 3.5pt 0;
+    }
+    .pill-cnt { color: #94a3b8; font-weight: 600; margin-left: 2pt; }
+
+    /* Quote Cards */
+    .quote-card {
+        background: rgba(0, 0, 0, 0.32);
+        border: 0.75pt solid rgba(255, 255, 255, 0.14);
+        border-left: 3pt solid #fde047;
+        border-radius: 7pt;
+        padding: 7pt 9pt;
+        margin-bottom: 6pt;
+    }
+    .quote-card:last-child { margin-bottom: 0; }
+    .quote-meta { font-size: 7.3pt; color: #b5c0e4; margin-bottom: 3pt; }
+    .quote-text { font-size: 8.5pt; color: #fff; overflow-wrap: break-word; }
+    .rx-row { margin-top: 4pt; }
+    .rx-chip {
+        display: inline-block;
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 5pt;
+        padding: 1pt 5pt;
+        font-size: 7.2pt;
+        font-weight: 700;
+        color: #fff;
+        margin-right: 3pt;
+    }
+
+    /* Awards mini grid */
+    table.awards-tbl { width: 100%; border-collapse: separate; border-spacing: 5pt; margin: -5pt; }
+    td.award-cell {
+        width: 33.33%;
+        background: rgba(0, 0, 0, 0.28);
+        border: 0.75pt solid rgba(255, 255, 255, 0.1);
+        border-radius: 7pt;
+        padding: 6pt 7pt;
+        vertical-align: top;
+    }
+    .award-k { font-size: 6.8pt; font-weight: 800; text-transform: uppercase; color: #fde047; }
+    .award-w { font-size: 8.5pt; font-weight: 700; color: #fff; margin-top: 1.5pt; }
+    .award-d { font-size: 6.8pt; color: #94a3b8; margin-top: 1pt; }
+
+    .footer {
+        margin-top: 8pt;
+        padding-top: 7pt;
+        border-top: 0.75pt dashed rgba(255, 255, 255, 0.18);
+        font-size: 7.2pt;
+        color: #808cb8;
+    }
+    .footer-tbl { width: 100%; border-collapse: collapse; }
+    .footer-right { text-align: right; }
+    .muted { color: #94a3b8; font-size: 7.8pt; }
+</style>
+</head>
+<body>
+<div class="poster">
+{% block poster_body %}{% endblock %}
+    <div class="footer">
+        <table class="footer-tbl">
+            <tr>
+                <td>Discord Analytics · {{ year }} Wrapped</td>
+                <td class="footer-right">{{ exported }}</td>
+            </tr>
+        </table>
+    </div>
+</div>
+<div id="{{ image_end_anchor }}"></div>
+</body>
+</html>
