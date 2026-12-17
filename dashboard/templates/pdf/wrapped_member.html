@@ -1,0 +1,222 @@
+{% extends "pdf/_wrapped_base.html" %}
+{% block poster_body %}
+    <div class="hero">
+        <table class="hero-table">
+            <tr>
+                <td style="width: 62pt; vertical-align: middle;">
+                    {% if member.avatar %}<img class="avatar-lg" src="{{ member.avatar }}" alt="">{% else %}<span class="avatar-lg-fb">{{ member.initial }}</span>{% endif %}
+                </td>
+                <td style="vertical-align: middle;">
+                    <span class="hero-kicker">Personal Wrapped</span>
+                    <div class="hero-title">{{ member.name }}</div>
+                    <div class="hero-sub">
+                        {{ persona.emoji }} {{ persona.title }} — {{ persona.subtitle }}
+                    </div>
+                    <div class="badge-row">
+                        {% if overview.rank %}
+                            <span class="badge">Rank #{{ overview.rank }} of {{ overview.active_members_total }}</span>
+                            <span class="badge">Top {{ overview.percentile }}%</span>
+                        {% endif %}
+                        {% for b in persona.badges[:4] %}
+                            <span class="badge">{{ b }}</span>
+                        {% endfor %}
+                    </div>
+                </td>
+                <td style="width: 82pt; vertical-align: middle;">
+                    <div class="hero-year">{{ year }}</div>
+                </td>
+            </tr>
+        </table>
+    </div>
+
+    {% if overview.total_messages == 0 %}
+        <div class="section">
+            <div class="section-title">{{ year }} Status</div>
+            <p class="muted">Zero messages recorded in {{ year }}. Certified Phantom Lurker.</p>
+        </div>
+    {% else %}
+        <div class="section">
+            <div class="section-title">Your {{ year }} Volume</div>
+            <table class="kpi-grid">
+                <tr>
+                    <td class="kpi">
+                        <div class="kpi-val">{{ "{:,}".format(overview.total_messages) }}</div>
+                        <div class="kpi-label">Messages ({{ overview.share_of_server_pct }}%)</div>
+                        {% if overview.yoy_delta_pct is not none %}
+                            <div class="kpi-sub {% if overview.yoy_delta_pct >= 0 %}delta-up{% else %}delta-down{% endif %}">
+                                {% if overview.yoy_delta_pct >= 0 %}+{% endif %}{{ overview.yoy_delta_pct }}% vs {{ year - 1 }}
+                            </div>
+                        {% endif %}
+                    </td>
+                    <td class="kpi">
+                        <div class="kpi-val">{{ "{:,}".format(overview.total_words) }}</div>
+                        <div class="kpi-label">Words Typed</div>
+                        <div class="kpi-sub">Avg {{ overview.avg_message_length }} chars</div>
+                    </td>
+                    <td class="kpi">
+                        <div class="kpi-val">{{ overview.active_days }}d</div>
+                        <div class="kpi-label">Active Days</div>
+                        <div class="kpi-sub">{{ overview.longest_streak_days }}d best streak</div>
+                    </td>
+                    <td class="kpi">
+                        <div class="kpi-val">{{ "{:,}".format(total_reactions_received) }}</div>
+                        <div class="kpi-label">Reactions Earned</div>
+                        <div class="kpi-sub">{{ overview.attachments_shared }} attachments</div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <div class="section">
+            <div class="section-title">Your Clock &amp; Rhythm</div>
+            <table class="month-chart">
+                <tr>
+                    {% for m in monthly_bars %}
+                    <td class="month-col">
+                        <div class="month-bar-wrap">
+                            <div class="month-bar{% if m.is_peak %} peak{% endif %}" style="height: {{ m.height_pct }}%;"></div>
+                        </div>
+                        <div class="month-lbl">{{ m.label }}</div>
+                    </td>
+                    {% endfor %}
+                </tr>
+            </table>
+            <table class="kpi-grid" style="margin-top: 8pt;">
+                <tr>
+                    <td class="kpi" style="width: 33.33%;">
+                        <div class="kpi-val" style="font-size: 11pt;">{% if rhythm.peak_hour %}{{ rhythm.peak_hour.label }} PT{% else %}—{% endif %}</div>
+                        <div class="kpi-label">Peak Hour</div>
+                        <div class="kpi-sub">{{ rhythm.night_owl_pct }}% late-night (12–5 AM)</div>
+                    </td>
+                    <td class="kpi" style="width: 33.33%;">
+                        <div class="kpi-val" style="font-size: 11pt;">{% if rhythm.busiest_month %}{{ rhythm.busiest_month.label }}{% else %}—{% endif %}</div>
+                        <div class="kpi-label">Biggest Month</div>
+                        {% if rhythm.busiest_month %}<div class="kpi-sub">{{ "{:,}".format(rhythm.busiest_month.count) }} messages</div>{% endif %}
+                    </td>
+                    <td class="kpi" style="width: 33.33%;">
+                        <div class="kpi-val" style="font-size: 11pt;">{% if rhythm.busiest_day %}{{ rhythm.busiest_day.label }}{% else %}—{% endif %}</div>
+                        <div class="kpi-label">Biggest Day</div>
+                        {% if rhythm.busiest_day %}<div class="kpi-sub">{{ "{:,}".format(rhythm.busiest_day.count) }} messages</div>{% endif %}
+                    </td>
+                </tr>
+            </table>
+        </div>
+
+        <table class="two-col">
+            <tr>
+                <td class="col">
+                    <div class="section">
+                        <div class="section-title">Home Base ({{ channels_visited }} channels)</div>
+                        {% for c in top_channels %}
+                        <div class="rank-row">
+                            <table class="rank-head">
+                                <tr>
+                                    <td class="rank-name">{% if c.is_thread %}🧵 {% else %}#{% endif %}{{ c.name }}</td>
+                                    <td class="rank-meta">{{ "{:,}".format(c.count) }} ({{ c.share_pct }}%)</td>
+                                </tr>
+                            </table>
+                            <div class="bar-track"><div class="bar-fill" style="width: {{ c.bar_pct }}%;"></div></div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </td>
+                <td class="col">
+                    <div class="section">
+                        <div class="section-title">Vocabulary &amp; Vibe ({{ "{:,}".format(unique_words) }} unique)</div>
+                        {% for w in top_words %}
+                            <span class="pill">{{ w.word }} <span class="pill-cnt">{{ w.count }}</span></span>
+                        {% endfor %}
+                        {% if top_emoji %}
+                        <div style="margin-top: 4pt;">
+                            {% for e in top_emoji %}
+                                <span class="pill">{{ e.emoji }} <span class="pill-cnt">{{ e.count }}</span></span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                        <div class="muted" style="margin-top: 5pt;">
+                            🧠 Brainrot: <strong style="color:#fff;">{{ brainrot_hits }}</strong>{% if top_brainrot_term %} (“{{ top_brainrot_term.term }}”){% endif %}
+                            · 🤬 Swears: <strong style="color:#fff;">{{ profanity_count }}</strong>
+                        </div>
+                        {% if top_domains %}
+                        <div style="margin-top: 4pt;">
+                            {% for d in top_domains %}
+                                <span class="pill">{{ d.domain }} <span class="pill-cnt">{{ d.count }}</span></span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </td>
+            </tr>
+        </table>
+
+        {% if soulmate or most_pinged_by or most_pinged %}
+        <div class="section">
+            <div class="section-title">Your Inner Circle</div>
+            {% if soulmate %}
+            <div class="rank-row">
+                <table class="rank-head">
+                    <tr>
+                        <td class="rank-name">
+                            Chat Soulmate: &nbsp;
+                            {% if member.avatar %}<img class="avatar-sm" src="{{ member.avatar }}" alt="">{% else %}<span class="avatar-sm-fb">{{ member.initial }}</span>{% endif %}
+                            {{ member.name }} ⇄
+                            {% if soulmate.avatar %}<img class="avatar-sm" src="{{ soulmate.avatar }}" alt="">{% else %}<span class="avatar-sm-fb">{{ soulmate.initial }}</span>{% endif %}
+                            {{ soulmate.name }}
+                        </td>
+                        <td class="rank-meta">{{ "{:,}".format(soulmate.count) }} {{ circle_label }}</td>
+                    </tr>
+                </table>
+            </div>
+            {% endif %}
+            {% if most_pinged_by or most_pinged %}
+            <div class="muted" style="margin-top: 3pt;">
+                {% if most_pinged_by %}🔔 Most pinged by: <strong style="color:#fff;">{{ most_pinged_by.display_name }}</strong> ({{ most_pinged_by.count }}x){% endif %}
+                {% if most_pinged_by and most_pinged %} · {% endif %}
+                {% if most_pinged %}📢 You pinged most: <strong style="color:#fff;">{{ most_pinged.display_name }}</strong> ({{ most_pinged.count }}x){% endif %}
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if most_reacted_message or longest_message or overview.first_message %}
+        <div class="section">
+            <div class="section-title">Your Hall of Fame{% if top_reactions_received %} · Top Reactions: {% for rx in top_reactions_received[:4] %}{{ rx.emoji }} {{ rx.count }} {% endfor %}{% endif %}</div>
+            {% if most_reacted_message %}
+            <div class="quote-card">
+                <div class="quote-meta">🔥 Biggest Banger in #{{ most_reacted_message.channel_name }} · {{ most_reacted_message.date }} · {{ most_reacted_message.reaction_count }} reactions</div>
+                <div class="quote-text">{{ most_reacted_message.content }}</div>
+                {% if most_reacted_message.reactions %}
+                <div class="rx-row">
+                    {% for rx in most_reacted_message.reactions %}<span class="rx-chip">{{ rx.emoji }} {{ rx.count }}</span>{% endfor %}
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
+            {% if overview.first_message %}
+            <div class="quote-card" style="border-left-color: #38bdf8;">
+                <div class="quote-meta">🕰️ First Message of {{ year }} in #{{ overview.first_message.channel_name }} · {{ overview.first_message.date }}</div>
+                <div class="quote-text">{{ overview.first_message.snippet }}</div>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if year_status or tier_placements %}
+        <div class="section">
+            <div class="section-title">Server Timeline &amp; Tier Lists</div>
+            {% if year_status %}
+                <div class="muted" style="margin-bottom: 4pt;">
+                    {{ year }} Status: <strong style="color:#fff; text-transform:capitalize;">{{ year_status.status.replace("_", " ") }}</strong>{% if year_status.note %} — “{{ year_status.note }}”{% endif %}
+                </div>
+            {% endif %}
+            {% if tier_placements %}
+                <div>
+                    {% for t in tier_placements %}
+                        <span class="pill">{{ t.list_name }} <span class="pill-cnt">{{ t.tier }}-Tier</span></span>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </div>
+        {% endif %}
+    {% endif %}
+{% endblock %}

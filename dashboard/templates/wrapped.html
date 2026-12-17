@@ -47,8 +47,14 @@
                 <button type="button" class="view-tab active" data-view="slideshow">Slideshow</button>
                 <button type="button" class="view-tab" data-view="grid">All Cards</button>
             </div>
+
+            <button type="button" id="wrapped-export-png-btn" class="export-png-btn" disabled title="Download Wrapped poster as PNG">
+                ⬇ Export PNG
+            </button>
         </div>
     </div>
+
+    <div id="wrapped-export-status" class="wrapped-export-status" role="status" aria-live="polite" hidden></div>
 
     <div id="wrapped-loading" class="wrapped-state-box">
         <div class="wrapped-spinner" aria-hidden="true"></div>

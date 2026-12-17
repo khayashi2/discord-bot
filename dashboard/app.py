@@ -41,6 +41,10 @@ from dashboard.pdf_export import (
     tier_list_pdf_context,
     timeline_avatar_urls,
     timeline_pdf_context,
+    wrapped_member_avatar_urls,
+    wrapped_member_png_context,
+    wrapped_server_avatar_urls,
+    wrapped_server_png_context,
 )
 from dashboard.queries import (
     cutoff_from_range,
@@ -688,6 +692,45 @@ async def member_wrapped_api(year: WrappedYearPath, member_id: MemberIdPath) -> 
     if data is None:
         raise HTTPException(status_code=404, detail="Member not found")
     return data
+
+
+@app.get("/wrapped/{year}/export.png")
+async def export_server_wrapped_png(year: WrappedYearPath) -> Response:
+    """Download the Server-Wide Wrapped poster for ``year`` as a PNG."""
+    with _EXPORTS.request():
+        async with async_session() as session:
+            data = await get_server_wrapped(session, year)
+        avatars = await fetch_avatars(wrapped_server_avatar_urls(data))
+        day = export_date()
+        return await _export_download(
+            "pdf/wrapped_server.html",
+            wrapped_server_png_context(data, avatars, day),
+            "png",
+            export_filename("Server Wrapped", str(year), day.isoformat(), ext="png"),
+        )
+
+
+@app.get("/wrapped/{year}/member/{member_id}/export.png")
+async def export_member_wrapped_png(
+    year: WrappedYearPath, member_id: MemberIdPath
+) -> Response:
+    """Download one Member's Personal Wrapped poster for ``year`` as a PNG."""
+    with _EXPORTS.request():
+        async with async_session() as session:
+            data = await get_member_wrapped(session, member_id, year)
+        if data is None:
+            raise HTTPException(status_code=404, detail="Member not found")
+        avatars = await fetch_avatars(wrapped_member_avatar_urls(data))
+        day = export_date()
+        member_name = data["member"]["display_name"]
+        return await _export_download(
+            "pdf/wrapped_member.html",
+            wrapped_member_png_context(data, avatars, day),
+            "png",
+            export_filename(
+                "Wrapped", str(year), member_name, day.isoformat(), ext="png"
+            ),
+        )
 
 
 @app.get("/health")

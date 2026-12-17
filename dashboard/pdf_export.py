@@ -64,6 +64,7 @@ YEAR_STATUS_LABELS = {
 
 # Characters that aren't allowed (or are awkward) in file names.
 _UNSAFE_FILENAME = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]+')
+_CUSTOM_EMOJI_RE = re.compile(r"^<a?:([a-zA-Z0-9_]+):[0-9]+>$")
 
 
 class ExportUnavailableError(RuntimeError):
@@ -260,6 +261,303 @@ def timeline_pdf_context(timeline: dict, avatars: dict[str, str], day: date) -> 
         "subtitle": "",
         "exported": _exported_label(day),
         "years": years,
+    }
+
+
+def _clean_emoji_label(raw: str) -> str:
+    """Turn custom Discord emoji ``<:name:123>`` into ``:name:`` for offline PNGs."""
+    match = _CUSTOM_EMOJI_RE.match(raw or "")
+    if match:
+        return f":{match.group(1)}:"
+    return raw or ""
+
+
+def _wrapped_avatar_card(
+    name: str, avatar_url: str | None, avatars: dict[str, str]
+) -> dict:
+    return {
+        "name": name,
+        "initial": (name[:1].upper() or "?") if name else "?",
+        "avatar": avatars.get(avatar_url) if avatar_url else None,
+    }
+
+
+def _monthly_bars(monthly: list[dict], busiest_month: dict | None) -> list[dict]:
+    max_val = max((m.get("count", 0) for m in monthly), default=0) or 1
+    peak_m = busiest_month.get("month") if busiest_month else None
+    return [
+        {
+            "label": m["label"],
+            "count": m["count"],
+            "height_pct": max(4, round(m["count"] / max_val * 100))
+            if m["count"] > 0
+            else 2,
+            "is_peak": peak_m is not None and m["month"] == peak_m,
+        }
+        for m in monthly
+    ]
+
+
+def wrapped_server_avatar_urls(data: dict) -> list[str]:
+    """Collect Discord avatar URLs referenced in a Server Wrapped PNG export."""
+    urls: list[str] = []
+    for u in data.get("people", {}).get("top_chatters", [])[:5]:
+        if u.get("avatar_url"):
+            urls.append(u["avatar_url"])
+    hof = data.get("hall_of_fame", {})
+    for msg in hof.get("most_reacted_messages", [])[:2]:
+        if msg.get("author_avatar"):
+            urls.append(msg["author_avatar"])
+    if (hof.get("funniest_member") or {}).get("avatar_url"):
+        urls.append(hof["funniest_member"]["avatar_url"])
+    for pair in data.get("connections", {}).get("chat_soulmates", [])[:3]:
+        for key in ("member_a", "member_b"):
+            url = (pair.get(key) or {}).get("avatar_url")
+            if url:
+                urls.append(url)
+    for award in data.get("awards", [])[:6]:
+        if award.get("member_avatar"):
+            urls.append(award["member_avatar"])
+    return urls
+
+
+def wrapped_member_avatar_urls(data: dict) -> list[str]:
+    """Collect Discord avatar URLs referenced in a Personal Wrapped PNG export."""
+    urls: list[str] = []
+    member = data.get("member") or {}
+    if member.get("avatar_url"):
+        urls.append(member["avatar_url"])
+    soulmate = (data.get("inner_circle") or {}).get("soulmate") or {}
+    if soulmate.get("avatar_url"):
+        urls.append(soulmate["avatar_url"])
+    return urls
+
+
+def wrapped_server_png_context(data: dict, avatars: dict[str, str], day: date) -> dict:
+    """Template context for ``pdf/wrapped_server.html``."""
+    year = data["year"]
+    ov = data.get("overview", {})
+    rh = data.get("rhythm", {})
+    ch = data.get("channels", {})
+    lang = data.get("language", {})
+    hof = data.get("hall_of_fame", {})
+    conn = data.get("connections", {})
+
+    top_chatters_raw = data.get("people", {}).get("top_chatters", [])[:5]
+    max_user = top_chatters_raw[0]["count"] if top_chatters_raw else 1
+    top_chatters = [
+        {
+            **_wrapped_avatar_card(u["display_name"], u.get("avatar_url"), avatars),
+            "count": u["count"],
+            "share_pct": u.get("share_pct", 0),
+            "departed": u.get("departed", False),
+            "bar_pct": max(8, round(u["count"] / max(1, max_user) * 100)),
+        }
+        for u in top_chatters_raw
+    ]
+
+    top_channels_raw = ch.get("top_channels", [])[:5]
+    max_ch = top_channels_raw[0]["count"] if top_channels_raw else 1
+    top_channels = [
+        {
+            "name": c["name"],
+            "count": c["count"],
+            "share_pct": c.get("share_pct", 0),
+            "bar_pct": max(8, round(c["count"] / max(1, max_ch) * 100)),
+        }
+        for c in top_channels_raw
+    ]
+
+    emoji_source = lang.get("top_reaction_emoji") or lang.get("top_emoji") or []
+    top_emoji = [
+        {"emoji": _clean_emoji_label(e["emoji"]), "count": e["count"]}
+        for e in emoji_source[:8]
+    ]
+
+    most_reacted = [
+        {
+            **_wrapped_avatar_card(m["author_name"], m.get("author_avatar"), avatars),
+            "channel_name": m["channel_name"],
+            "date": m["date"],
+            "content": m["content"],
+            "reaction_count": m["reaction_count"],
+            "reactions": [
+                {"emoji": _clean_emoji_label(rx["emoji"]), "count": rx["count"]}
+                for rx in m.get("reactions", [])[:5]
+            ],
+        }
+        for m in hof.get("most_reacted_messages", [])[:2]
+    ]
+
+    soulmates = [
+        {
+            "member_a": _wrapped_avatar_card(
+                p["member_a"]["display_name"],
+                p["member_a"].get("avatar_url"),
+                avatars,
+            ),
+            "member_b": _wrapped_avatar_card(
+                p["member_b"]["display_name"],
+                p["member_b"].get("avatar_url"),
+                avatars,
+            ),
+            "count": p["count"],
+        }
+        for p in conn.get("chat_soulmates", [])[:3]
+    ]
+
+    awards = [
+        {
+            "title": a["title"],
+            "icon": a["icon"],
+            "member_name": a["member_name"],
+            "detail": a["detail"],
+        }
+        for a in data.get("awards", [])[:6]
+    ]
+
+    return {
+        "title": f"Server {year} Wrapped",
+        "year": year,
+        "exported": _exported_label(day),
+        "persona": data.get("persona", {}),
+        "overview": ov,
+        "rhythm": rh,
+        "monthly_bars": _monthly_bars(
+            rh.get("monthly_activity", []), rh.get("busiest_month")
+        ),
+        "top_chatters": top_chatters,
+        "top_channels": top_channels,
+        "top_threads": ch.get("top_threads", [])[:4],
+        "top_words": lang.get("top_words", [])[:10],
+        "top_emoji": top_emoji,
+        "emoji_heading": (
+            "Top Reaction Emoji"
+            if lang.get("top_reaction_emoji")
+            else "Top Message Emoji"
+        ),
+        "top_catchphrases": lang.get("top_catchphrases", [])[:4],
+        "brainrot_champion": lang.get("brainrot_champion"),
+        "profanity_champion": lang.get("profanity_champion"),
+        "most_reacted_messages": most_reacted,
+        "funniest_member": hof.get("funniest_member"),
+        "longest_message": hof.get("longest_message"),
+        "top_domains": hof.get("top_domains", [])[:5],
+        "soulmates": soulmates,
+        "soulmates_label": (
+            "replies" if conn.get("soulmates_source") == "replies" else "exchanges"
+        ),
+        "most_pinged": (conn.get("most_pinged") or [None])[0],
+        "biggest_pinger": conn.get("biggest_pinger"),
+        "awards": awards,
+    }
+
+
+def wrapped_member_png_context(data: dict, avatars: dict[str, str], day: date) -> dict:
+    """Template context for ``pdf/wrapped_member.html``."""
+    year = data["year"]
+    member_raw = data.get("member", {})
+    member = {
+        **_wrapped_avatar_card(
+            member_raw.get("display_name", "Unknown"),
+            member_raw.get("avatar_url"),
+            avatars,
+        ),
+        "joined_at": member_raw.get("joined_at"),
+        "departed": member_raw.get("departed", False),
+    }
+
+    ov = data.get("overview", {})
+    rh = data.get("rhythm", {})
+    ch = data.get("channels", {})
+    lang = data.get("language", {})
+    ic = data.get("inner_circle", {})
+    hof = data.get("hall_of_fame", {})
+    ex = data.get("extras", {})
+
+    top_channels_raw = ch.get("top_channels", [])[:5]
+    max_ch = top_channels_raw[0]["count"] if top_channels_raw else 1
+    top_channels = [
+        {
+            "name": c["name"],
+            "is_thread": c.get("is_thread", False),
+            "count": c["count"],
+            "share_pct": c.get("share_pct", 0),
+            "bar_pct": max(8, round(c["count"] / max(1, max_ch) * 100)),
+        }
+        for c in top_channels_raw
+    ]
+
+    soulmate_raw = ic.get("soulmate")
+    soulmate = (
+        {
+            **_wrapped_avatar_card(
+                soulmate_raw["display_name"],
+                soulmate_raw.get("avatar_url"),
+                avatars,
+            ),
+            "count": soulmate_raw["count"],
+        }
+        if soulmate_raw
+        else None
+    )
+
+    best_raw = hof.get("most_reacted_message")
+    most_reacted_message = (
+        {
+            "channel_name": best_raw["channel_name"],
+            "date": best_raw["date"],
+            "content": best_raw["content"],
+            "reaction_count": best_raw["reaction_count"],
+            "reactions": [
+                {"emoji": _clean_emoji_label(rx["emoji"]), "count": rx["count"]}
+                for rx in best_raw.get("reactions", [])[:5]
+            ],
+        }
+        if best_raw
+        else None
+    )
+
+    return {
+        "title": f"{member['name']}'s {year} Wrapped",
+        "year": year,
+        "exported": _exported_label(day),
+        "member": member,
+        "persona": data.get("persona", {}),
+        "overview": ov,
+        "rhythm": rh,
+        "monthly_bars": _monthly_bars(
+            rh.get("monthly_activity", []), rh.get("busiest_month")
+        ),
+        "top_channels": top_channels,
+        "channels_visited": ch.get("channels_visited", 0),
+        "top_words": lang.get("top_words", [])[:8],
+        "unique_words": lang.get("unique_words", 0),
+        "top_emoji": [
+            {"emoji": _clean_emoji_label(e["emoji"]), "count": e["count"]}
+            for e in lang.get("top_emoji", [])[:6]
+        ],
+        "brainrot_hits": lang.get("brainrot_hits", 0),
+        "top_brainrot_term": (lang.get("top_brainrot_terms") or [None])[0],
+        "profanity_count": lang.get("profanity_count", 0),
+        "top_profanity_word": lang.get("top_profanity_word"),
+        "top_domains": lang.get("top_domains", [])[:4],
+        "soulmate": soulmate,
+        "circle_label": (
+            "direct replies" if ic.get("source") == "replies" else "exchanges"
+        ),
+        "top_buddies": ic.get("top_buddies", [])[:3],
+        "most_pinged_by": (ic.get("most_pinged_by") or [None])[0],
+        "most_pinged": (ic.get("most_pinged") or [None])[0],
+        "total_reactions_received": hof.get("total_reactions_received", 0),
+        "top_reactions_received": [
+            {"emoji": _clean_emoji_label(rx["emoji"]), "count": rx["count"]}
+            for rx in hof.get("top_reactions_received", [])[:6]
+        ],
+        "most_reacted_message": most_reacted_message,
+        "longest_message": hof.get("longest_message"),
+        "year_status": ex.get("year_status"),
+        "tier_placements": ex.get("tier_placements", [])[:6],
     }
 
 
