@@ -632,64 +632,6 @@ async def export_tier_list(list_id: ListIdPath, fmt: ExportFormat) -> Response:
         )
 
 
-# ---- Wrapped Slideshow -------------------------------------------------------
-
-WrappedYearPath = Annotated[int, PathParam(ge=2015, le=2100)]
-
-
-@app.get("/wrapped", response_class=HTMLResponse)
-async def wrapped_page(
-    request: Request,
-    year: int | None = Query(default=None, ge=2015, le=2100),
-    member_id: str | None = Query(default=None),
-) -> HTMLResponse:
-    """Render the interactive Wrapped slideshow page (Server + Personal)."""
-    try:
-        async with async_session() as session:
-            years = await get_wrapped_years(session)
-            members = await get_all_members(session)
-    except Exception:
-        logger.exception("Failed to load Wrapped page metadata")
-        years = [DEFAULT_WRAPPED_YEAR]
-        members = []
-
-    selected_year = (
-        year
-        if year in years
-        else (DEFAULT_WRAPPED_YEAR if DEFAULT_WRAPPED_YEAR in years else years[0])
-    )
-    # Serialize member IDs as strings because Discord snowflakes exceed JS safe ints.
-    members_payload = [{**m, "id": str(m["id"])} for m in members]
-    return templates.TemplateResponse(
-        request=request,
-        name="wrapped.html",
-        context={
-            "title": f"{selected_year} Wrapped",
-            "years": years,
-            "selected_year": selected_year,
-            "members": members_payload,
-            "initial_member_id": member_id or "",
-        },
-    )
-
-
-@app.get("/api/wrapped/{year}")
-async def server_wrapped_api(year: WrappedYearPath) -> dict:
-    """Return full-year server-wide Wrapped stats as JSON."""
-    async with async_session() as session:
-        return await get_server_wrapped(session, year)
-
-
-@app.get("/api/wrapped/{year}/member/{member_id}")
-async def member_wrapped_api(year: WrappedYearPath, member_id: MemberIdPath) -> dict:
-    """Return full-year personalized Wrapped stats for one Member as JSON."""
-    async with async_session() as session:
-        data = await get_member_wrapped(session, member_id, year)
-    if data is None:
-        raise HTTPException(status_code=404, detail="Member not found")
-    return data
-
-
 @app.get("/health")
 async def health() -> dict:
     """Health check endpoint for monitoring."""
