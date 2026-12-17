@@ -54,6 +54,20 @@
             color: var(--accent);
         }
 
+        .nav-links a.nav-wrapped {
+            background: linear-gradient(135deg, #e94560, #a855f7);
+            color: #fff;
+            padding: 0.25rem 0.7rem;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 0.85rem;
+        }
+
+        .nav-links a.nav-wrapped:hover {
+            color: #fff;
+            filter: brightness(1.1);
+        }
+
         .container {
             max-width: 1200px;
             margin: 2rem auto;
@@ -219,6 +233,7 @@
             <a href="/user">User Stats</a>
             <a href="/members">Member Timeline</a>
             <a href="/tier-list">Tier List</a>
+            <a href="/wrapped" class="nav-wrapped">2026 Wrapped</a>
         </div>
     </nav>
     <div class="container">

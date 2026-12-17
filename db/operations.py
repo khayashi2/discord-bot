@@ -9,12 +9,31 @@ import re
 from collections.abc import Iterable
 
 import discord
-from sqlalchemy import BigInteger, all_, any_, bindparam, delete, func, select, update
+from sqlalchemy import (
+    BigInteger,
+    all_,
+    any_,
+    bindparam,
+    delete,
+    func,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.models import Channel, Member, Message, TierList, TierPlacement, YearStatus
+from db.models import (
+    Channel,
+    Member,
+    Message,
+    MessageMention,
+    MessageReaction,
+    TierList,
+    TierPlacement,
+    YearStatus,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,21 +52,37 @@ def count_emojis(text: str) -> int:
     return len(EMOJI_PATTERN.findall(text))
 
 
+def _channel_parent_id(
+    channel: discord.abc.GuildChannel | discord.Thread,
+) -> int | None:
+    """Return parent channel ID for threads, or None for top-level channels."""
+    parent_id = getattr(channel, "parent_id", None)
+    if isinstance(parent_id, int) and not isinstance(parent_id, bool):
+        return parent_id
+    return None
+
+
 async def upsert_channel(
-    session: AsyncSession, channel: discord.abc.GuildChannel
+    session: AsyncSession, channel: discord.abc.GuildChannel | discord.Thread
 ) -> None:
-    """Insert or update a channel record."""
+    """Insert or update a channel or thread record."""
+    parent_id = _channel_parent_id(channel)
     stmt = (
         pg_insert(Channel)
         .values(
             id=channel.id,
             name=channel.name,
             type=str(channel.type),
+            parent_id=parent_id,
             created_at=channel.created_at,
         )
         .on_conflict_do_update(
             index_elements=[Channel.id],
-            set_=dict(name=channel.name, type=str(channel.type)),
+            set_=dict(
+                name=channel.name,
+                type=str(channel.type),
+                parent_id=parent_id,
+            ),
         )
     )
     await session.execute(stmt)
@@ -257,25 +292,216 @@ async def replace_tier_placements(
         await session.execute(pg_insert(TierPlacement).values(rows))
 
 
+def _extract_reply_info(message: discord.Message) -> tuple[int | None, int | None]:
+    """Return (reply_to_message_id, reply_to_author_id) for a Discord message."""
+    ref = getattr(message, "reference", None)
+    if ref is None:
+        return None, None
+    msg_id = getattr(ref, "message_id", None)
+    if not isinstance(msg_id, int) or isinstance(msg_id, bool):
+        return None, None
+    author_id: int | None = None
+    resolved = getattr(ref, "resolved", None)
+    if resolved is not None:
+        resolved_author = getattr(resolved, "author", None)
+        raw_author_id = getattr(resolved_author, "id", None)
+        if isinstance(raw_author_id, int) and not isinstance(raw_author_id, bool):
+            author_id = raw_author_id
+    return msg_id, author_id
+
+
+def _extract_reactions(message: discord.Message) -> list[tuple[str, int]]:
+    """Return aggregated (emoji, count) pairs from a Discord message."""
+    raw = getattr(message, "reactions", None)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    totals: dict[str, int] = {}
+    for reaction in raw:
+        count = getattr(reaction, "count", None)
+        emoji = getattr(reaction, "emoji", None)
+        if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+            continue
+        if emoji is None:
+            continue
+        emoji_str = str(emoji)[:100]
+        if emoji_str:
+            totals[emoji_str] = totals.get(emoji_str, 0) + count
+    return list(totals.items())
+
+
+def _extract_mention_ids(message: discord.Message) -> list[int]:
+    """Return unique non-bot mentioned user IDs from a Discord message."""
+    raw = getattr(message, "mentions", None)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    ids: list[int] = []
+    seen: set[int] = set()
+    for user in raw:
+        uid = getattr(user, "id", None)
+        is_bot = getattr(user, "bot", False)
+        if (
+            isinstance(uid, int)
+            and not isinstance(uid, bool)
+            and not (isinstance(is_bot, bool) and is_bot)
+            and uid not in seen
+        ):
+            seen.add(uid)
+            ids.append(uid)
+    return ids
+
+
 async def insert_message(session: AsyncSession, message: discord.Message) -> None:
-    """Insert a message record, skipping duplicates."""
+    """Insert or enrich a message record, along with its reactions and mentions."""
     content = message.content or ""
     emoji_count = count_emojis(content)
-    stmt = (
-        pg_insert(Message)
-        .values(
-            id=message.id,
-            channel_id=message.channel.id,
-            author_id=message.author.id,
-            content=content,
-            content_length=len(content),
-            has_attachments=len(message.attachments) > 0,
-            has_embeds=len(message.embeds) > 0,
-            emoji_count=emoji_count,
-            created_at=message.created_at,
-            edited_at=message.edited_at,
-        )
-        .on_conflict_do_nothing()
+    attachments = (
+        message.attachments if isinstance(message.attachments, (list, tuple)) else []
+    )
+    embeds = message.embeds if isinstance(message.embeds, (list, tuple)) else []
+    reply_to_message_id, reply_to_author_id = _extract_reply_info(message)
+    reactions = _extract_reactions(message)
+    mention_ids = _extract_mention_ids(message)
+    reaction_count = sum(c for _, c in reactions)
+
+    stmt = pg_insert(Message).values(
+        id=message.id,
+        channel_id=message.channel.id,
+        author_id=message.author.id,
+        content=content,
+        content_length=len(content),
+        has_attachments=len(attachments) > 0,
+        has_embeds=len(embeds) > 0,
+        emoji_count=emoji_count,
+        reply_to_message_id=reply_to_message_id,
+        reply_to_author_id=reply_to_author_id,
+        attachment_count=len(attachments),
+        mention_count=len(mention_ids),
+        reaction_count=reaction_count,
+        created_at=message.created_at,
+        edited_at=message.edited_at,
+    )
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[Message.id],
+        set_=dict(
+            content=stmt.excluded.content,
+            content_length=stmt.excluded.content_length,
+            has_attachments=stmt.excluded.has_attachments,
+            has_embeds=stmt.excluded.has_embeds,
+            emoji_count=stmt.excluded.emoji_count,
+            reply_to_message_id=func.coalesce(
+                stmt.excluded.reply_to_message_id, Message.reply_to_message_id
+            ),
+            reply_to_author_id=func.coalesce(
+                stmt.excluded.reply_to_author_id, Message.reply_to_author_id
+            ),
+            attachment_count=stmt.excluded.attachment_count,
+            mention_count=stmt.excluded.mention_count,
+            reaction_count=stmt.excluded.reaction_count,
+            edited_at=func.coalesce(stmt.excluded.edited_at, Message.edited_at),
+        ),
     )
     await session.execute(stmt)
+
+    if reactions:
+        await session.execute(
+            delete(MessageReaction).where(MessageReaction.message_id == message.id)
+        )
+        await session.execute(
+            pg_insert(MessageReaction).values(
+                [
+                    dict(message_id=message.id, emoji=emoji, count=count)
+                    for emoji, count in reactions
+                ]
+            )
+        )
+
+    if mention_ids:
+        await session.execute(
+            delete(MessageMention).where(MessageMention.message_id == message.id)
+        )
+        await session.execute(
+            pg_insert(MessageMention).values(
+                [
+                    dict(message_id=message.id, mentioned_member_id=uid)
+                    for uid in mention_ids
+                ]
+            )
+        )
+
     logger.debug("Stored message %s from %s", message.id, message.author)
+
+
+async def backfill_reply_authors(session: AsyncSession) -> int:
+    """Resolve missing ``reply_to_author_id`` values from stored parent messages."""
+    result = await session.execute(
+        text(
+            """
+            UPDATE messages m
+            SET reply_to_author_id = parent.author_id
+            FROM messages parent
+            WHERE m.reply_to_message_id = parent.id
+              AND m.reply_to_author_id IS NULL
+            """
+        )
+    )
+    return result.rowcount or 0
+
+
+async def adjust_message_reaction(
+    session: AsyncSession, message_id: int, emoji: str, delta: int
+) -> None:
+    """Increment or decrement a reaction count for an already-stored message."""
+    if delta == 0:
+        return
+    exists = await session.scalar(select(Message.id).where(Message.id == message_id))
+    if exists is None:
+        return
+
+    emoji_key = emoji[:100]
+    if delta > 0:
+        stmt = (
+            pg_insert(MessageReaction)
+            .values(message_id=message_id, emoji=emoji_key, count=delta)
+            .on_conflict_do_update(
+                index_elements=[MessageReaction.message_id, MessageReaction.emoji],
+                set_=dict(count=MessageReaction.count + delta),
+            )
+        )
+        await session.execute(stmt)
+    else:
+        current = await session.scalar(
+            select(MessageReaction.count).where(
+                MessageReaction.message_id == message_id,
+                MessageReaction.emoji == emoji_key,
+            )
+        )
+        if current is None:
+            return
+        new_count = current + delta
+        if new_count <= 0:
+            await session.execute(
+                delete(MessageReaction).where(
+                    MessageReaction.message_id == message_id,
+                    MessageReaction.emoji == emoji_key,
+                )
+            )
+        else:
+            await session.execute(
+                update(MessageReaction)
+                .where(
+                    MessageReaction.message_id == message_id,
+                    MessageReaction.emoji == emoji_key,
+                )
+                .values(count=new_count)
+            )
+
+    total = await session.scalar(
+        select(func.coalesce(func.sum(MessageReaction.count), 0)).where(
+            MessageReaction.message_id == message_id
+        )
+    )
+    await session.execute(
+        update(Message)
+        .where(Message.id == message_id)
+        .values(reaction_count=total or 0)
+    )

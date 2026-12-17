@@ -36,13 +36,14 @@ class Base(DeclarativeBase):
 
 
 class Channel(Base):
-    """Represents a Discord text channel."""
+    """Represents a Discord text channel or thread."""
 
     __tablename__ = "channels"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     type: Mapped[str] = mapped_column(String(50), nullable=False, default="text")
+    parent_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ingested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -90,6 +91,17 @@ class Message(Base):
     has_attachments: Mapped[bool] = mapped_column(Boolean, default=False)
     has_embeds: Mapped[bool] = mapped_column(Boolean, default=False)
     emoji_count: Mapped[int] = mapped_column(Integer, default=0)
+    reply_to_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reply_to_author_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    attachment_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    mention_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    reaction_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -100,6 +112,41 @@ class Message(Base):
 
     channel: Mapped["Channel"] = relationship(back_populates="messages")
     author: Mapped["Member"] = relationship(back_populates="messages")
+    reactions: Mapped[list["MessageReaction"]] = relationship(
+        back_populates="message", cascade="all, delete-orphan", passive_deletes=True
+    )
+    mentions: Mapped[list["MessageMention"]] = relationship(
+        back_populates="message", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class MessageReaction(Base):
+    """Aggregated reaction count for one emoji on one Discord message."""
+
+    __tablename__ = "message_reactions"
+
+    message_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    emoji: Mapped[str] = mapped_column(String(100), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    message: Mapped["Message"] = relationship(back_populates="reactions")
+
+
+class MessageMention(Base):
+    """Records a user mention inside a Discord message."""
+
+    __tablename__ = "message_mentions"
+
+    message_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    mentioned_member_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+
+    message: Mapped["Message"] = relationship(back_populates="mentions")
 
 
 class YearStatus(Base):
