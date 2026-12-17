@@ -307,6 +307,14 @@ The `/tier-list` page ranks Members into fixed Tiers (S best … F worst) on any
 - **PNG = same template, rasterised** — WeasyPrint has no PNG output, so `image=True` lays the template out on one 8.5in × 200in page (the PDF maximum) with no footer. `render_png` reads where the `#export-end` marker sits (in CSS px; pdfium crops in points, 0.75 pt per px), and `rasterize_pdf` (pypdfium2 + Pillow) renders at 2×, crops just below it, and stacks pages if the content is taller. pdfium isn't thread-safe, so keep `_PDFIUM_LOCK`; images over the pixel cap are scaled down.
 - **File names** — `export_filename` strips unsafe characters; `content_disposition` sends an ASCII `filename` plus UTF-8 `filename*` (RFC 6266). Export date is US/Pacific (`tzdata` in requirements: slim images have no tz database).
 
+### 2026 Wrapped Slideshow & Enriched Backfill
+
+The `/wrapped` page (`GET /wrapped`, `GET /api/wrapped/{year}`, `GET /api/wrapped/{year}/member/{member_id}`) provides an interactive story slideshow for both server-wide and personal year-in-review recaps, computed in `dashboard/wrapped.py`. Key choices:
+
+- **Enriched schema (migration 006)** — adds `channels.parent_id` (threads/forum posts), `messages` columns (`reply_to_message_id`, `reply_to_author_id`, `attachment_count`, `mention_count`, `reaction_count`), plus `message_reactions` and `message_mentions`. `insert_message()` now uses `ON CONFLICT (id) DO UPDATE` so re-running `scripts/backfill.py` enriches already-stored messages idempotently; `backfill_reply_authors()` resolves missing reply authors in one SQL `UPDATE ... FROM` pass after backfill.
+- **Zero extra API calls for reactions/mentions** — `channel.history()` already includes aggregated `message.reactions` and `message.mentions`, so storing `(message_id, emoji, count)` avoids per-message reactor pagination rate limits. `scripts/backfill.py` also collects active + archived threads across text and forum channels and supports `--year YYYY` (US/Pacific bounds) and `--no-threads`.
+- **Full-year US/Pacific boundaries** — `wrapped_year_bounds(year)` pins calendar years to `US/Pacific` converted to UTC, matching peak-hour and export conventions.
+
 ## Coding Standards and Best Practices
 
 Use [PEP-0008](https://peps.python.org/pep-0008/) as a reference for coding practice in Python. As for other tech stacks, follow what a professional software engineer would commonly follow for practices and standards as stated on [Geek for Geeks SWE Guidelines](https://www.geeksforgeeks.org/software-engineering/coding-standards-and-guidelines/)

@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="/static/wrapped.css">
+{% endblock %}
+
+{% block content %}
+<div
+    id="wrapped-app"
+    class="wrapped-shell"
+    data-selected-year="{{ selected_year }}"
+    data-initial-member-id="{{ initial_member_id }}"
+    data-members='{{ members | tojson | e }}'
+>
+    <div class="wrapped-toolbar">
+        <div class="wrapped-toolbar-group">
+            <div class="scope-tabs" role="tablist" aria-label="Wrapped scope">
+                <button type="button" class="scope-tab active" data-scope="server" role="tab" aria-selected="true">
+                    Server Wrapped
+                </button>
+                <button type="button" class="scope-tab" data-scope="member" role="tab" aria-selected="false">
+                    Personal Wrapped
+                </button>
+            </div>
+
+            <div class="member-picker-wrap" id="member-picker-wrap">
+                <select id="wrapped-member-select" placeholder="Pick a member...">
+                    <option value="">Pick a member...</option>
+                    {% for m in members %}
+                    <option value="{{ m.id }}" {% if initial_member_id == m.id %}selected{% endif %}>
+                        {{ m.display_name }}{% if m.departed %} (Left){% endif %}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+
+        <div class="wrapped-toolbar-group">
+            <label class="year-select-label" for="wrapped-year-select">Year</label>
+            <select id="wrapped-year-select" class="year-select">
+                {% for y in years %}
+                <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+                {% endfor %}
+            </select>
+
+            <div class="view-tabs" role="group" aria-label="View mode">
+                <button type="button" class="view-tab active" data-view="slideshow">Slideshow</button>
+                <button type="button" class="view-tab" data-view="grid">All Cards</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="wrapped-loading" class="wrapped-state-box">
+        <div class="wrapped-spinner" aria-hidden="true"></div>
+        <p>Unwrapping your year...</p>
+    </div>
+
+    <div id="wrapped-error" class="wrapped-state-box" hidden>
+        <p id="wrapped-error-text">Couldn't load Wrapped data.</p>
+        <button type="button" id="wrapped-retry-btn" class="wrapped-btn">Try Again</button>
+    </div>
+
+    <div id="wrapped-pick-member" class="wrapped-state-box" hidden>
+        <div class="state-emoji">🎁</div>
+        <h2>Pick a member to unwrap their year</h2>
+        <p>Search for anyone in the server above to launch their personalized slideshow.</p>
+    </div>
+
+    <!-- Interactive Story Slideshow Stage -->
+    <section id="wrapped-stage-wrap" class="stage-wrap" hidden aria-label="Wrapped slideshow">
+        <div id="wrapped-stage" class="wrapped-stage theme-intro">
+            <div class="stage-orb stage-orb-1" aria-hidden="true"></div>
+            <div class="stage-orb stage-orb-2" aria-hidden="true"></div>
+
+            <div class="stage-chrome-top">
+                <div id="wrapped-progress" class="story-progress" role="tablist" aria-label="Slides"></div>
+                <div class="stage-meta-row">
+                    <span id="wrapped-slide-counter" class="slide-counter">1 / 1</span>
+                    <div class="stage-actions">
+                        <button type="button" id="wrapped-autoplay-btn" class="chrome-btn" title="Toggle auto-advance">
+                            ▶ Auto
+                        </button>
+                        <button type="button" id="wrapped-replay-btn" class="chrome-btn" title="Restart slideshow (R)">
+                            ↺ Replay
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="wrapped-slide-viewport" class="slide-viewport"></div>
+
+            <div class="stage-chrome-bottom">
+                <button type="button" id="wrapped-prev-btn" class="nav-pill" aria-label="Previous slide">
+                    ← Prev
+                </button>
+                <span class="nav-hint">Arrow keys, Space, or swipe to navigate</span>
+                <button type="button" id="wrapped-next-btn" class="nav-pill nav-pill-primary" aria-label="Next slide">
+                    Next →
+                </button>
+            </div>
+        </div>
+    </section>
+
+    <!-- All Cards Overview Mode -->
+    <section id="wrapped-grid" class="wrapped-grid" hidden aria-label="All Wrapped cards"></section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/wrapped.js"></script>
+{% endblock %}

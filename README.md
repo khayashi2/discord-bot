@@ -36,6 +36,7 @@ A Discord bot that tracks server activity and displays fun analytics on a web da
 - **Brainrot / Meme Leaderboard** — ranks users by brainrot vocabulary usage (skibidi, rizz, sigma, no cap, etc.) using a configurable word list (`config/brainrot.txt`), plus copypasta detection for repeated messages. Three Custom View visualizations on the landing page (leaderboard, top terms, trend over time) and per-user brainrot stats on the user page
 - **Member Timeline** — a `/members` page with one column per calendar year (Server Creation Date to now). Drag Members from a sidebar (grouped by Join Date year, searchable, filterable by Current / Departed / Lurkers) into Active, Inactive or Not Relevant for each year, add a short Status Note, and every change saves immediately. Works on touch screens. **Export** (PDF or PNG) downloads every year that has a Year Status, with message counts and full notes
 - **Tier List** — a `/tier-list` page for ranking Members into S, A, B, C, D, E and F tiers, using the same Member sidebar as the Member Timeline. Create as many named Tier Lists as you like ("Funniest", "Best gamer", …), drag Members into a tier, reorder them within it (leftmost ranks highest), move them between tiers, or drag them back to unrank. Saved for everyone, works on touch screens. **Export** (PDF or PNG) downloads the selected list in its tier colours, ready to share as a file or an image
+- **2026 Wrapped Slideshow** — an interactive `/wrapped` page with Spotify Wrapped–style story slides for both **Server Wrapped** and **Personal Member Wrapped** (searchable member picker, year selector, Slideshow and All Cards views, keyboard/swipe/autoplay controls, and one-click Discord text recap copy). Powered by enriched message metadata: Discord reactions (Hall of Fame most-reacted messages, funniest member, top reaction emoji), explicit replies (Chat Soulmates), mentions (most pinged / biggest pinger), threads & forum posts, shared link domains, streaks, personas, and optional Member Timeline / Tier List tie-ins
 
 ## Getting Started
 
@@ -97,9 +98,11 @@ Then open the dashboard at [http://localhost:8080](http://localhost:8080). From 
 
 ```bash
 docker compose --profile backfill run --rm backfill
+# Or backfill/enrich only 2026 (US/Pacific bounds):
+docker compose --profile backfill run --rm backfill python -m scripts.backfill --year 2026
 ```
 
-This reads every text channel the bot can see, from oldest to newest, and exits when done. It needs `DISCORD_GUILD_ID`. Re-running it is safe because messages that are already stored are skipped. Large servers can take a while because Discord rate-limits history requests.
+This reads every text channel and accessible active/archived thread or forum post the bot can see, from oldest to newest, and exits when done. It needs `DISCORD_GUILD_ID`. Re-running it is safe and idempotent: existing messages are updated in place with enriched metadata (reactions, explicit replies, mentions, and attachment counts). Pass `--no-threads` to skip threads. Large servers can take a while because Discord rate-limits history requests.
 
 ### Updating, stopping and resetting
 

@@ -126,3 +126,37 @@ async def test_main_requests_message_content_intent():
     intents = client_cls.call_args.kwargs["intents"]
     assert intents.message_content is True
     assert intents.members is True
+
+
+def test_year_utc_bounds_pacific():
+    from scripts.backfill import year_utc_bounds
+
+    start, end = year_utc_bounds(2026)
+    assert start == datetime(2026, 1, 1, 8, 0, tzinfo=UTC)
+    assert end == datetime(2027, 1, 1, 8, 0, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_collect_threads_gathers_active_and_archived():
+    from scripts.backfill import collect_threads
+
+    active_thread = MagicMock(spec=discord.Thread)
+    active_thread.id = 1
+    active_thread.permissions_for.return_value.read_message_history = True
+
+    archived_thread = MagicMock(spec=discord.Thread)
+    archived_thread.id = 2
+
+    parent = MagicMock(spec=discord.TextChannel)
+    parent.name = "general"
+    parent.permissions_for.return_value.read_message_history = True
+    parent.archived_threads.return_value = _fake_history([archived_thread])
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.me = MagicMock()
+    guild.threads = [active_thread]
+    guild.text_channels = [parent]
+    guild.forums = []
+
+    threads = await collect_threads(guild)
+    assert [t.id for t in threads] == [1, 2]

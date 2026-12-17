@@ -118,6 +118,32 @@ class TestInsertMessage:
         await insert_message(session, msg)
         session.execute.assert_called_once()
 
+    @pytest.mark.asyncio
+    async def test_persists_reactions_mentions_and_replies(self):
+        session = AsyncMock()
+        msg = _make_message(content="hey <@200>")
+        msg.reference = MagicMock(message_id=999)
+        msg.reference.resolved = MagicMock()
+        msg.reference.resolved.author = MagicMock(id=200)
+        msg.reactions = [MagicMock(emoji="😂", count=4), MagicMock(emoji="🔥", count=2)]
+        mentioned_human = MagicMock(id=200, bot=False)
+        mentioned_bot = MagicMock(id=300, bot=True)
+        msg.mentions = [mentioned_human, mentioned_bot]
+
+        await insert_message(session, msg)
+
+        # 1 message upsert + 2 reaction queries + 2 mention queries
+        assert session.execute.call_count == 5
+        first_stmt = session.execute.call_args_list[0].args[0]
+        compiled = str(
+            first_stmt.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        assert "ON CONFLICT (id) DO UPDATE" in compiled
+        assert "reaction_count" in compiled
+        assert "reply_to_message_id" in compiled
+
 
 def _roster_member(member_id, *, bot=False):
     m = MagicMock()
